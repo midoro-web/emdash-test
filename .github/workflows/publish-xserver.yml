@@ -1,0 +1,140 @@
+# Build the static HTML export and publish it to Xserver with rsync.
+# Triggers:
+#   - push to main
+#   - workflow_dispatch (Actions tab, or the EmDash plugin)
+#   - repository_dispatch type emdash-publish
+#   - a daily schedule, so a missed webhook still publishes
+name: Publish static site to Xserver
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      action:
+        description: publish, unpublish, or manual
+        required: false
+        default: manual
+        type: string
+      collection:
+        description: EmDash collection
+        required: false
+        default: posts
+        type: string
+      id:
+        description: Content id
+        required: false
+        type: string
+      slug:
+        description: Content slug
+        required: false
+        type: string
+  repository_dispatch:
+    types: [emdash-publish]
+  schedule:
+    # 03:00 and 15:00 Asia/Tokyo
+    - cron: "0 18 * * *"
+    - cron: "0 6 * * *"
+
+concurrency:
+  group: xserver-static-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build static HTML
+        env:
+          EMDASH_URL: ${{ secrets.EMDASH_URL }}
+          EMDASH_TOKEN: ${{ secrets.EMDASH_TOKEN }}
+          EMDASH_COLLECTION: ${{ secrets.EMDASH_COLLECTION }}
+          EMDASH_HEADERS: ${{ secrets.EMDASH_HEADERS }}
+          EMDASH_REQUIRE_API: "1"
+          SITE_TITLE: ${{ secrets.SITE_TITLE }}
+          SITE_DESCRIPTION: ${{ secrets.SITE_DESCRIPTION }}
+          SITE_URL: ${{ secrets.SITE_URL }}
+          SITE_LANG: ${{ secrets.SITE_LANG }}
+          SITE_BASE: ${{ secrets.SITE_BASE }}
+          SITE_TIMEZONE: ${{ secrets.SITE_TIMEZONE }}
+        run: npm run build:static
+
+      - name: Publish to Xserver
+        env:
+          XSERVER_HOST: ${{ secrets.XSERVER_HOST }}
+          XSERVER_USER: ${{ secrets.XSERVER_USER }}
+          XSERVER_PORT: ${{ secrets.XSERVER_PORT }}
+          XSERVER_SSH_KEY: ${{ secrets.XSERVER_SSH_KEY }}
+          XSERVER_DEPLOY_PATH: ${{ secrets.XSERVER_DEPLOY_PATH }}
+          XSERVER_RSYNC_EXCLUDES: ${{ secrets.XSERVER_RSYNC_EXCLUDES }}
+        run: |
+          set -euo pipefail
+          : "${XSERVER_HOST:?XSERVER_HOST is required}"
+          : "${XSERVER_USER:?XSERVER_USER is required}"
+          : "${XSERVER_SSH_KEY:?XSERVER_SSH_KEY is required}"
+          : "${XSERVER_DEPLOY_PATH:?XSERVER_DEPLOY_PATH is required}"
+          PORT="${XSERVER_PORT:-10022}"
+
+          if [[ ! "$XSERVER_HOST" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "XSERVER_HOST contains unexpected characters" >&2
+            exit 1
+          fi
+          if [[ ! "$XSERVER_USER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "XSERVER_USER contains unexpected characters" >&2
+            exit 1
+          fi
+          if [[ ! "$PORT" =~ ^[0-9]+$ ]]; then
+            echo "XSERVER_PORT must be a number" >&2
+            exit 1
+          fi
+
+          install -d -m 700 "$HOME/.ssh"
+          printf '%b\n' "$XSERVER_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/xserver_key"
+          chmod 600 "$HOME/.ssh/xserver_key"
+          if ! grep -q "BEGIN .*PRIVATE KEY" "$HOME/.ssh/xserver_key"; then
+            echo "XSERVER_SSH_KEY is not a PEM private key. Paste the key, not the .pub file, and do not add a passphrase." >&2
+            exit 1
+          fi
+          ssh-keygen -y -f "$HOME/.ssh/xserver_key" >/dev/null
+
+          ssh-keyscan -p "$PORT" -T 20 "$XSERVER_HOST" >> "$HOME/.ssh/known_hosts"
+          if ! grep -q . "$HOME/.ssh/known_hosts"; then
+            echo "ssh-keyscan did not record a host key for $XSERVER_HOST" >&2
+            exit 1
+          fi
+
+          EXCLUDES=()
+          if [[ -n "${XSERVER_RSYNC_EXCLUDES:-}" ]]; then
+            IFS=',' read -ra PARTS <<< "$XSERVER_RSYNC_EXCLUDES"
+            for part in "${PARTS[@]}"; do
+              part="${part#"${part%%[![:space:]]*}"}"
+              part="${part%"${part##*[![:space:]]}"}"
+              if [[ -n "$part" ]]; then
+                EXCLUDES+=(--exclude "$part")
+              fi
+            done
+          fi
+
+          # Trailing slashes copy the build contents into the remote directory
+          # and --delete removes files that are no longer in the build.
+          rsync -az --delete --human-readable --chmod=D755,F644 \
+            "${EXCLUDES[@]}" \
+            -e "ssh -p ${PORT} -i ${HOME}/.ssh/xserver_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
+            dist-static/ \
+            "${XSERVER_USER}@${XSERVER_HOST}:${XSERVER_DEPLOY_PATH%/}/"

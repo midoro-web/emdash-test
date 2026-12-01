@@ -1,0 +1,38 @@
+{
+  "name": "emdash-test",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "emdash": {
+    "label": "Blog",
+    "seed": "seed/seed.json"
+  },
+  "scripts": {
+    "dev": "astro dev",
+    "build": "astro build",
+    "preview": "astro preview",
+    "deploy": "astro build && wrangler deploy",
+    "build:static": "node static-export/build.mjs",
+    "test": "node --test static-export/build.test.mjs plugins/github-dispatch/dispatch.test.js",
+    "typecheck": "astro check"
+  },
+  "dependencies": {
+    "@astrojs/cloudflare": "^14.3.1",
+    "@astrojs/react": "^7.0.0",
+    "@emdash-cms/cloudflare": "^1.5.0",
+    "astro": "^7.3.2",
+    "emdash": "^1.5.0",
+    "@emdash-test/github-dispatch": "file:plugins/github-dispatch",
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@astrojs/check": "^0.9.10",
+    "@cloudflare/workers-types": "^5.20260820.1",
+    "lightningcss": "^1.33.0",
+    "wrangler": "^4.125.0"
+  }
+}
