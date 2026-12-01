@@ -1,4 +1,4 @@
-# Build the static HTML export and publish it to Xserver with rsync.
+# Build the Astro theme as static HTML and publish it to Xserver with rsync.
 # Triggers:
 #   - push to main
 #   - workflow_dispatch (Actions tab, or the EmDash plugin)
@@ -60,21 +60,32 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build static HTML
+      # Prerenders the Astro theme from the live D1 database and R2 bucket
+      # (remote bindings, so it needs the Cloudflare token), then rewrites
+      # URLs under SITE_BASE, downloads media through Cloudflare Access, and
+      # writes the Pagefind search index.
+      - name: Build static HTML with Astro
         env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           EMDASH_URL: ${{ secrets.EMDASH_URL }}
           EMDASH_TOKEN: ${{ secrets.EMDASH_TOKEN }}
-          EMDASH_COLLECTION: ${{ secrets.EMDASH_COLLECTION }}
           EMDASH_HEADERS: ${{ secrets.EMDASH_HEADERS }}
-          EMDASH_REQUIRE_API: "1"
-          SITE_TITLE: ${{ secrets.SITE_TITLE }}
-          SITE_DESCRIPTION: ${{ secrets.SITE_DESCRIPTION }}
           SITE_URL: ${{ secrets.SITE_URL }}
-          SITE_LANG: ${{ secrets.SITE_LANG }}
           SITE_BASE: ${{ secrets.SITE_BASE }}
-          SITE_TIMEZONE: ${{ secrets.SITE_TIMEZONE }}
           SITE_ALLOW_INDEXING: ${{ secrets.SITE_ALLOW_INDEXING }}
-        run: npm run build:static
+        run: |
+          set -euo pipefail
+          : "${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN is required to read D1 and R2 at build time}"
+          : "${EMDASH_URL:?EMDASH_URL is required to download media}"
+          : "${SITE_URL:?SITE_URL is required}"
+          npm run build:xserver
+          # The site is written under dist-xserver/client<SITE_BASE>.
+          base="${SITE_BASE#/}"
+          base="${base%/}"
+          site_dir="dist-xserver/client${base:+/$base}"
+          test -f "$site_dir/index.html"
+          echo "SITE_DIR=$site_dir" >> "$GITHUB_ENV"
 
       - name: Publish to Xserver
         env:
@@ -137,5 +148,5 @@ jobs:
           rsync -az --delete --human-readable --chmod=D755,F644 \
             "${EXCLUDES[@]}" \
             -e "ssh -p ${PORT} -i ${HOME}/.ssh/xserver_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
-            dist-static/ \
+            "${SITE_DIR}/" \
             "${XSERVER_USER}@${XSERVER_HOST}:${XSERVER_DEPLOY_PATH%/}/"

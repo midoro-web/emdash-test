@@ -1,0 +1,99 @@
+---
+import { getTermsForEntries } from "emdash";
+import Base from "../../layouts/Base.astro";
+import PostCard from "../../components/PostCard.astro";
+import { allEntries, archiveKey, archivePaths } from "../../utils/static-paths";
+
+// The Archives widget links here: /archives/2026 or /archives/2026/12.
+export const getStaticPaths = () => archivePaths();
+
+const match = /^(\d{4})(?:\/(\d{2}))?$/.exec(Astro.params.period ?? "");
+if (!match) {
+	return Astro.rewrite("/404");
+}
+const [, year, month] = match;
+
+const posts = (await allEntries("posts")).filter((post) => {
+	const key = archiveKey(post.data.publishedAt);
+	return key && key.year === year && (!month || key.month === month);
+});
+
+if (posts.length === 0) {
+	return Astro.rewrite("/404");
+}
+
+const label = month
+	? new Date(Number(year), Number(month) - 1).toLocaleDateString("en-US", {
+			year: "numeric",
+			month: "long",
+		})
+	: year;
+
+const tagsByEntry = await getTermsForEntries(
+	"posts",
+	posts.map((p) => p.data.id),
+	"tag",
+);
+---
+
+<Base title={`Posts from ${label}`} description={`All posts published in ${label}`}>
+	<header class="band intro">
+		<div class="frame archive-intro">
+			<div class="archive-intro__text">
+				<p class="eyebrow">Archive</p>
+				<h1 class="intro__title">{label}</h1>
+				<p class="intro__lead">
+					{posts.length} {posts.length === 1 ? "post" : "posts"}, newest first.
+				</p>
+			</div>
+			<a href="/posts" class="arrow-link">
+				All posts
+				<svg
+					viewBox="0 0 24 24"
+					fill="none"
+					stroke="currentColor"
+					stroke-width="1.75"
+					stroke-linecap="round"
+					stroke-linejoin="round"
+					aria-hidden="true"
+				>
+					<path d="M5 12h14"></path>
+					<path d="m12 5 7 7-7 7"></path>
+				</svg>
+			</a>
+		</div>
+	</header>
+
+	<section class="band section">
+		<div class="frame">
+			<div class="post-grid">
+				{
+					posts.map((post) => (
+						<PostCard
+							post={post}
+							tags={(tagsByEntry.get(post.data.id) ?? []).map((t) => ({
+								slug: t.slug,
+								label: t.label,
+							}))}
+						/>
+					))
+				}
+			</div>
+		</div>
+	</section>
+</Base>
+
+<style>
+	.archive-intro {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: flex-end;
+		align-items: last baseline;
+		justify-content: space-between;
+		gap: var(--spacing-5) var(--spacing-10);
+	}
+
+	.archive-intro__text {
+		min-width: 0;
+	}
+</style>

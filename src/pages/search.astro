@@ -3,6 +3,7 @@ export const prerender = false;
 
 import { search, SearchUnavailableError, type SearchResponse } from "emdash";
 import Base from "../layouts/Base.astro";
+import { staticExport } from "../utils/static-paths";
 
 const query = Astro.url.searchParams.get("q")?.trim() || "";
 
@@ -50,6 +51,14 @@ const rows = results.map((result) => {
 const countLabel = nextCursor
 	? `Top ${rows.length} results`
 	: `${rows.length} ${rows.length === 1 ? "result" : "results"}`;
+
+// The Xserver build has no server, so the browser searches a Pagefind
+// index that static-export/xserver.mjs writes to <base>/pagefind/.
+const siteBase = import.meta.env.BASE_URL.replace(/\/$/, "");
+const pagefindVars = {
+	bundlePath: `${siteBase}/pagefind/pagefind.js`,
+	baseUrl: `${siteBase}/`,
+};
 ---
 
 <Base
@@ -103,6 +112,125 @@ const countLabel = nextCursor
 			}
 		</div>
 	</header>
+
+	{
+		staticExport && (
+			<section class="band section" data-static-search style="display: none">
+				<div class="frame">
+					<div class="section-head" data-search-found>
+						<p class="search-summary">
+							<strong data-search-count></strong> for “<span data-search-term></span>”
+						</p>
+						<a href="/posts" class="arrow-link">
+							All posts
+							<svg
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="1.75"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<path d="M5 12h14" />
+								<path d="m12 5 7 7-7 7" />
+							</svg>
+						</a>
+					</div>
+					<ol class="results" role="list" data-search-results></ol>
+					<template data-result-template>
+						<li class="result">
+							<div class="result__body">
+								<h2 class="result__title">
+									<a class="result__link"></a>
+								</h2>
+								<p class="result__snippet"></p>
+								<p class="result__path">
+									<span dir="ltr"></span>
+								</p>
+							</div>
+							<svg
+								class="result__arrow"
+								viewBox="0 0 24 24"
+								fill="none"
+								stroke="currentColor"
+								stroke-width="1.75"
+								stroke-linecap="round"
+								stroke-linejoin="round"
+								aria-hidden="true"
+							>
+								<path d="M5 12h14" />
+								<path d="m12 5 7 7-7 7" />
+							</svg>
+						</li>
+					</template>
+					<div class="empty-state" data-search-empty style="display: none">
+						<h2 class="empty-state__title" data-search-empty-title></h2>
+						<p class="empty-state__text" data-search-empty-text></p>
+						<div class="empty-state__actions">
+							<a href="/posts" class="btn btn--ghost">Browse all posts</a>
+						</div>
+					</div>
+				</div>
+			</section>
+			<script is:inline define:vars={pagefindVars}>
+				(async () => {
+					const query = new URLSearchParams(location.search).get("q")?.trim() || "";
+					const input = document.getElementById("search-query");
+					if (input) input.value = query;
+					if (!query) return;
+
+					const section = document.querySelector("[data-static-search]");
+					const found = section.querySelector("[data-search-found]");
+					const empty = section.querySelector("[data-search-empty]");
+					const showEmpty = (title, text) => {
+						found.style.display = "none";
+						empty.querySelector("[data-search-empty-title]").textContent = title;
+						empty.querySelector("[data-search-empty-text]").textContent = text;
+						empty.style.display = "";
+						section.style.display = "";
+					};
+					document.title = `Search: ${query} | ${document.title.split(" | ").pop()}`;
+					document.querySelector(".search-hint")?.remove();
+
+					let results;
+					try {
+						const pagefind = await import(bundlePath);
+						await pagefind.options({ baseUrl });
+						const search = await pagefind.search(query);
+						results = await Promise.all(search.results.slice(0, 30).map((r) => r.data()));
+					} catch {
+						showEmpty("Search isn't available right now", "Please try again later.");
+						return;
+					}
+					if (results.length === 0) {
+						showEmpty(
+							`No results for “${query}”`,
+							"Check the spelling, try fewer or different words, or browse every post instead.",
+						);
+						return;
+					}
+
+					section.querySelector("[data-search-count]").textContent =
+						`${results.length} ${results.length === 1 ? "result" : "results"}`;
+					section.querySelector("[data-search-term]").textContent = query;
+					const list = section.querySelector("[data-search-results]");
+					const template = section.querySelector("[data-result-template]");
+					for (const result of results) {
+						const row = template.content.firstElementChild.cloneNode(true);
+						const link = row.querySelector(".result__link");
+						link.href = result.url;
+						link.textContent = result.meta?.title || result.url;
+						// Pagefind escapes the excerpt and only adds <mark> tags.
+						row.querySelector(".result__snippet").innerHTML = result.excerpt;
+						row.querySelector(".result__path span").textContent = result.url;
+						list.append(row);
+					}
+					section.style.display = "";
+				})();
+			</script>
+		)
+	}
 
 	{
 		query && (

@@ -1,13 +1,15 @@
 ---
 import {
 	getTaxonomyTermsWithCacheHint,
-	getEmDashCollection,
 	getTermsForEntries,
 	decodeSlug,
 } from "emdash";
 import Base from "../../layouts/Base.astro";
+import { listPage, termPaths } from "../../utils/static-paths";
 import PostCard from "../../components/PostCard.astro";
 import Pagination from "../../components/Pagination.astro";
+
+export const getStaticPaths = () => termPaths("category");
 
 const slug = decodeSlug(Astro.params.slug);
 const termsResult = await getTaxonomyTermsWithCacheHint("category", {
@@ -24,12 +26,7 @@ const {
 	entries: posts,
 	cacheHint,
 	nextCursor,
-} = await getEmDashCollection("posts", {
-	where: { category: term.slug },
-	orderBy: { published_at: "desc" },
-	limit: 20,
-	cursor,
-});
+} = await listPage("posts", { where: { category: term.slug }, cursor });
 
 if (Astro.cache?.enabled) {
 	Astro.cache.set(termsResult.cacheHint);

@@ -54,6 +54,9 @@ if (Astro.cache?.enabled) {
 const { siteTitle, siteTagline, siteLogo } = resolveBlogSiteIdentity(
 	settingsResult.data,
 );
+// True in the Xserver build (astro.static.config.mjs), where there is no
+// server to answer live search.
+const staticExport = import.meta.env.STATIC_EXPORT === true;
 const titleIncludesSiteName =
 	title === siteTitle ||
 	title.endsWith(` | ${siteTitle}`) ||
@@ -186,6 +189,7 @@ const year = new Date().getFullYear();
 					)
 				}
 				<div class="site-header__actions">
+					{!staticExport && (
 					<div class="site-search" role="search" aria-label="Site">
 						<svg
 							class="site-search__icon"
@@ -211,6 +215,7 @@ const year = new Date().getFullYear();
 							><span dir="ltr">⌘K</span></kbd
 						>
 					</div>
+					)}
 					<a
 						href="/search"
 						class="icon-btn site-search-link"
