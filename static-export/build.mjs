@@ -7,10 +7,12 @@ import {
 	escapeHtml,
 	formatDate,
 	pageDocument,
+	publicUrl,
 	readingMinutes,
 	renderPortableText,
 	resolvedImage,
 	sitePath,
+	withBase,
 } from "./html.mjs";
 import { localizeMedia } from "./media.mjs";
 
@@ -25,13 +27,6 @@ function iso(value) {
 function text(env, name, fallback = "") {
 	const value = env[name];
 	return typeof value === "string" && value.trim() ? value.trim() : fallback;
-}
-
-function absolute(siteUrl, pathname) {
-	if (!pathname || !siteUrl) return "";
-	if (/^https?:\/\//i.test(pathname)) return pathname;
-	const base = siteUrl.endsWith("/") ? siteUrl : `${siteUrl}/`;
-	return new URL(pathname.replace(/^\//, ""), base).href;
 }
 
 function headerRecord(raw) {
@@ -120,7 +115,7 @@ function renderHome(context) {
 		...shell(context),
 		title: context.siteTitle,
 		description: context.tagline,
-		canonical: context.siteUrl ? `${context.siteUrl}${sitePath(context.base, "/")}` : "",
+		canonical: publicUrl(context.siteUrl, sitePath(context.base, "/")),
 		robots: context.sourceNote ? "noindex" : "",
 		body,
 	});
@@ -140,7 +135,7 @@ function renderArchive(context) {
 		...shell(context),
 		title: `すべての投稿 | ${context.siteTitle}`,
 		description: context.tagline,
-		canonical: context.siteUrl ? `${context.siteUrl}${sitePath(context.base, "/posts/")}` : "",
+		canonical: publicUrl(context.siteUrl, sitePath(context.base, "/posts/")),
 		robots: context.sourceNote ? "noindex" : "",
 		body,
 	});
@@ -154,7 +149,7 @@ function renderPost(post, context) {
 	const description = post.seoDescription || excerptOf(post);
 	const title = post.seoTitle || post.title;
 	const authors = post.authors.length ? post.authors.join("、") : "";
-	const bodyHtml = renderPortableText(post.content, context.resolveUrl);
+	const bodyHtml = renderPortableText(post.content, context.resolveUrl, (href) => withBase(context.base, href));
 	const body = `
       <article class="wrap post">
         <p class="eyebrow"><a href="${escapeHtml(sitePath(context.base, "/posts/"))}">すべての投稿</a></p>
@@ -174,14 +169,14 @@ function renderPost(post, context) {
 				}
         <div class="prose">${bodyHtml}</div>
       </article>`;
-	const canonical = context.siteUrl ? `${context.siteUrl}${href}` : "";
+	const canonical = publicUrl(context.siteUrl, href);
 	const robots = context.sourceNote || post.noIndex ? "noindex" : "";
 	return pageDocument({
 		...shell(context),
 		title: `${title} | ${context.siteTitle}`,
 		description,
 		canonical,
-		image: absolute(context.siteUrl, image?.src || ""),
+		image: publicUrl(context.siteUrl, image?.src || ""),
 		robots,
 		kind: "post",
 		body,
@@ -236,7 +231,7 @@ function renderSitemap(posts, context) {
 	const urls = [sitePath(context.base, "/"), sitePath(context.base, "/posts/"), ...posts.map((post) => sitePath(context.base, `/posts/${encodeURIComponent(post.slug)}/`))];
 	const body = urls
 		.map((pathname) => {
-			const loc = `${context.siteUrl}${pathname}`;
+			const loc = publicUrl(context.siteUrl, pathname);
 			return `  <url><loc>${escapeHtml(loc)}</loc></url>`;
 		})
 		.join("\n");
@@ -244,10 +239,10 @@ function renderSitemap(posts, context) {
 }
 
 function renderRss(posts, context) {
-	const channelLink = `${context.siteUrl}${sitePath(context.base, "/")}`;
+	const channelLink = publicUrl(context.siteUrl, sitePath(context.base, "/"));
 	const items = posts
 		.map((post) => {
-			const link = `${context.siteUrl}${sitePath(context.base, `/posts/${encodeURIComponent(post.slug)}/`)}`;
+			const link = publicUrl(context.siteUrl, sitePath(context.base, `/posts/${encodeURIComponent(post.slug)}/`));
 			const date = iso(post.publishedAt) ? new Date(post.publishedAt).toUTCString() : "";
 			return `    <item>
       <title>${escapeHtml(post.title)}</title>

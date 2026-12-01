@@ -87,7 +87,7 @@ CF-Access-Client-Secret: ..."
 
 ## Cloudflare へ CMS を出す
 
-静的サイトのデプロイとは別です。最初の一回で、`wrangler.jsonc` の D1 と R2 が作られます。
+静的サイトのデプロイとは別です。D1 データベース `emdash-test`（`database_id` は `wrangler.jsonc` に記入済み、リージョンは APAC）と R2 バケット `emdash-test-media` は、所有者の Cloudflare アカウントに既にあります。`npm run deploy` はその既存のデータベースとバケットに結び付きます。
 
 ```bash
 npx wrangler login
@@ -149,10 +149,10 @@ npm run deploy
 | `EMDASH_HEADERS` | 追加リクエストヘッダー。改行区切りの `名前: 値` | なし |
 | `SITE_TITLE` | 静的サイトのタイトル | API のサイト名、それも無ければ「ノート」 |
 | `SITE_DESCRIPTION` | 説明文 | API のタグライン |
-| `SITE_URL` | Xserver 側の公開 URL。canonical、sitemap、RSS に使います | sitemap と RSS は作らない |
+| `SITE_URL` | 公開 URL。サブディレクトリも含めてよい。例: `https://test-cyujo.com/emdash-test` | sitemap と RSS は作らない |
 | `SITE_LANG` | HTML の言語 | `ja` |
 | `SITE_TIMEZONE` | 日付のタイムゾーン | `Asia/Tokyo` |
-| `SITE_BASE` | ドメイン直下でないときのパス。例: `/blog` | ドメイン直下 |
+| `SITE_BASE` | ドメイン直下でないときの URL パス。例: `/emdash-test` | ドメイン直下 |
 
 `EMDASH_URL` または `EMDASH_TOKEN` が空のまま Actions が走ると、ビルドは失敗します。サンプル記事で本番ディレクトリを上書きしないためです。
 
@@ -224,7 +224,14 @@ EmDash には公開後のフック `content:afterPublish` があります。デ�
 | `.htaccess` | UTF-8、ディレクトリ一覧の無効化、404 |
 | `sitemap.xml` / `rss.xml` | `SITE_URL` があるときだけ |
 
-サイトをドメイン直下に置く前提です。サブディレクトリに置くときは `SITE_BASE`（例: `/blog`）を設定し、`.htaccess` の `ErrorDocument` もそのパスになります。
+`https://test-cyujo.com/emdash-test/` のようにサブディレクトリで公開するときは、配置先 `XSERVER_DEPLOY_PATH` をそのディレクトリ（例: `/home/<サーバーID>/test-cyujo.com/public_html/emdash-test`）にし、次を設定します。
+
+```bash
+SITE_BASE=/emdash-test
+SITE_URL=https://test-cyujo.com/emdash-test
+```
+
+リンク、CSS、画像は `/emdash-test/...` になります。`.htaccess` の `ErrorDocument` はドメインのドキュメントルートからのパス `/emdash-test/404.html` です。`SITE_URL` がすでにそのパスを含んでいても、canonical、sitemap、RSS では繰り返しません。
 
 ## コマンド
 

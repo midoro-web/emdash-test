@@ -8,10 +8,45 @@ export function escapeHtml(value) {
 		.replaceAll('"', "&quot;");
 }
 
+export function normalizeBase(base) {
+	const value = String(base || "").trim();
+	if (!value || value === "/") return "";
+	const withLeading = value.startsWith("/") ? value : `/${value}`;
+	return withLeading.replace(/\/+$/, "");
+}
+
+/** Root path for a page or asset. `base` is the subdirectory, such as `/emdash-test`. */
 export function sitePath(base, pathname) {
-	const prefix = String(base || "").replace(/\/$/, "");
+	const prefix = normalizeBase(base);
 	const path = pathname.startsWith("/") ? pathname : `/${pathname}`;
-	return `${prefix}${path}` || "/";
+	if (prefix && (path === prefix || path.startsWith(`${prefix}/`))) return path;
+	const joined = `${prefix}${path}`;
+	return joined || "/";
+}
+
+/**
+ * Prefix a root-relative content link with the subdirectory.
+ * Absolute http(s) links and in-page hashes are left alone.
+ */
+export function withBase(base, href) {
+	const prefix = normalizeBase(base);
+	if (!prefix || typeof href !== "string") return href;
+	if (!href.startsWith("/") || href.startsWith("//")) return href;
+	if (href === prefix || href.startsWith(`${prefix}/`)) return href;
+	return `${prefix}${href}`;
+}
+
+/**
+ * Public URL for canonical, Open Graph, sitemap, and RSS.
+ * `pathname` is a domain-root path (`/emdash-test/posts/…`). A path that
+ * starts with `/` replaces the path of `siteUrl`, so a SITE_URL that already
+ * ends in `/emdash-test` is not doubled.
+ */
+export function publicUrl(siteUrl, pathname) {
+	if (!pathname || !siteUrl) return "";
+	if (/^https?:\/\//i.test(pathname)) return pathname;
+	const path = pathname.startsWith("/") ? pathname : `/${pathname}`;
+	return new URL(path, siteUrl).href;
 }
 
 export function safeSlug(slug) {
@@ -85,19 +120,25 @@ function headingId(text, used) {
 	return id;
 }
 
-function renderChildren(children, markDefs) {
+function renderChildren(children, markDefs, rewriteHref) {
 	if (!Array.isArray(children)) return "";
 	return children
 		.map((child) => {
 			if (!child || typeof child !== "object") return "";
 			const text = typeof child.text === "string" ? child.text : "";
 			const withBreaks = escapeHtml(text).replaceAll("\n", "<br>");
-			return applyMarks(withBreaks, child.marks, markDefs);
+			return applyMarks(withBreaks, child.marks, markDefs, rewriteHref);
 		})
 		.join("");
 }
 
-function applyMarks(html, marks, markDefs) {
+function hrefFor(href, rewriteHref) {
+	const safe = safeHref(href);
+	if (!safe || safe === "#") return safe;
+	return rewriteHref(safe);
+}
+
+function applyMarks(html, marks, markDefs, rewriteHref) {
 	if (!Array.isArray(marks)) return html;
 	let rendered = html;
 	for (const mark of marks) {
@@ -109,7 +150,7 @@ function applyMarks(html, marks, markDefs) {
 		else {
 			const def = Array.isArray(markDefs) ? markDefs.find((item) => item && item._key === mark) : undefined;
 			const href = def && typeof def.href === "string" ? def.href : "";
-			if (href) rendered = `<a href="${escapeHtml(safeHref(href))}">${rendered}</a>`;
+			if (href) rendered = `<a href="${escapeHtml(hrefFor(href, rewriteHref))}">${rendered}</a>`;
 		}
 	}
 	return rendered;
@@ -163,7 +204,7 @@ function renderTable(block) {
 	return `<div class="table-wrap"><table>${rows}</table></div>`;
 }
 
-function renderOne(block, resolveUrl, usedIds) {
+function renderOne(block, resolveUrl, usedIds, rewriteHref) {
 	if (!block || typeof block !== "object") return "";
 	if (block._type === "image") return renderImage(block, resolveUrl);
 	if (block._type === "gallery" && Array.isArray(block.images)) {
@@ -194,7 +235,7 @@ function renderOne(block, resolveUrl, usedIds) {
 		const text = plainText(block.children || block.text || "");
 		return text ? `<p>${escapeHtml(text)}</p>` : "";
 	}
-	const inner = renderChildren(block.children, block.markDefs);
+	const inner = renderChildren(block.children, block.markDefs, rewriteHref);
 	const style = typeof block.style === "string" ? block.style : "normal";
 	if (HEADING_STYLES.has(style)) {
 		const id = headingId(plainText(block.children), usedIds);
@@ -204,9 +245,9 @@ function renderOne(block, resolveUrl, usedIds) {
 	return `<p>${inner}</p>`;
 }
 
-export function renderPortableText(value, resolveUrl = (src) => src) {
+export function renderPortableText(value, resolveUrl = (src) => src, rewriteHref = (href) => href) {
 	if (value == null) return "";
-	if (typeof value === "string") return renderMarkdown(value, resolveUrl);
+	if (typeof value === "string") return renderMarkdown(value, resolveUrl, rewriteHref);
 	if (!Array.isArray(value)) return "";
 	const usedIds = new Set();
 	let html = "";
@@ -220,19 +261,19 @@ export function renderPortableText(value, resolveUrl = (src) => src) {
 				const item = value[index];
 				const kind = item?._type === "block" && item.listItem ? (item.listItem === "number" ? "ol" : "ul") : "";
 				if (kind !== listKind) break;
-				items.push(`<li>${renderChildren(item.children, item.markDefs)}</li>`);
+				items.push(`<li>${renderChildren(item.children, item.markDefs, rewriteHref)}</li>`);
 				index += 1;
 			}
 			html += `<${listKind}>${items.join("")}</${listKind}>`;
 			continue;
 		}
-		html += renderOne(block, resolveUrl, usedIds);
+		html += renderOne(block, resolveUrl, usedIds, rewriteHref);
 		index += 1;
 	}
 	return html;
 }
 
-export function renderMarkdown(source, resolveUrl = (src) => src) {
+export function renderMarkdown(source, resolveUrl = (src) => src, rewriteHref = (href) => href) {
 	const lines = String(source).replace(/\r\n/g, "\n").split("\n");
 	let html = "";
 	let index = 0;
@@ -256,7 +297,7 @@ export function renderMarkdown(source, resolveUrl = (src) => src) {
 		}
 		const heading = /^(#{1,6})\s+(.*)$/.exec(line);
 		if (heading) {
-			html += `<h${heading[1].length}>${renderInline(heading[2], resolveUrl)}</h${heading[1].length}>`;
+			html += `<h${heading[1].length}>${renderInline(heading[2], resolveUrl, rewriteHref)}</h${heading[1].length}>`;
 			index += 1;
 			continue;
 		}
@@ -266,13 +307,13 @@ export function renderMarkdown(source, resolveUrl = (src) => src) {
 				buf.push(lines[index].replace(/^>\s?/, ""));
 				index += 1;
 			}
-			html += `<blockquote><p>${renderInline(buf.join(" "), resolveUrl)}</p></blockquote>`;
+			html += `<blockquote><p>${renderInline(buf.join(" "), resolveUrl, rewriteHref)}</p></blockquote>`;
 			continue;
 		}
 		if (/^\s*[-*]\s+/.test(line)) {
 			const items = [];
 			while (index < lines.length && /^\s*[-*]\s+/.test(lines[index])) {
-				items.push(`<li>${renderInline(lines[index].replace(/^\s*[-*]\s+/, ""), resolveUrl)}</li>`);
+				items.push(`<li>${renderInline(lines[index].replace(/^\s*[-*]\s+/, ""), resolveUrl, rewriteHref)}</li>`);
 				index += 1;
 			}
 			html += `<ul>${items.join("")}</ul>`;
@@ -281,7 +322,7 @@ export function renderMarkdown(source, resolveUrl = (src) => src) {
 		if (/^\s*\d+[.)]\s+/.test(line)) {
 			const items = [];
 			while (index < lines.length && /^\s*\d+[.)]\s+/.test(lines[index])) {
-				items.push(`<li>${renderInline(lines[index].replace(/^\s*\d+[.)]\s+/, ""), resolveUrl)}</li>`);
+				items.push(`<li>${renderInline(lines[index].replace(/^\s*\d+[.)]\s+/, ""), resolveUrl, rewriteHref)}</li>`);
 				index += 1;
 			}
 			html += `<ol>${items.join("")}</ol>`;
@@ -297,12 +338,12 @@ export function renderMarkdown(source, resolveUrl = (src) => src) {
 			buf.push(lines[index]);
 			index += 1;
 		}
-		html += `<p>${renderInline(buf.join(" "), resolveUrl)}</p>`;
+		html += `<p>${renderInline(buf.join(" "), resolveUrl, rewriteHref)}</p>`;
 	}
 	return html;
 }
 
-function renderInline(text, resolveUrl) {
+function renderInline(text, resolveUrl, rewriteHref) {
 	const pattern = /(!\[[^\]]*\]\([^)]+\))|(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*]+\*)|(\[[^\]]+\]\([^)]+\))/g;
 	let html = "";
 	let last = 0;
@@ -321,7 +362,7 @@ function renderInline(text, resolveUrl) {
 			html += `<em>${escapeHtml(token.slice(1, -1))}</em>`;
 		} else {
 			const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
-			html += `<a href="${escapeHtml(safeHref(link[2].trim()))}">${escapeHtml(link[1])}</a>`;
+			html += `<a href="${escapeHtml(hrefFor(link[2].trim(), rewriteHref))}">${escapeHtml(link[1])}</a>`;
 		}
 		last = match.index + token.length;
 	}

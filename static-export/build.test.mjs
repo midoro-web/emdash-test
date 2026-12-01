@@ -5,7 +5,7 @@ import path from "node:path";
 import test from "node:test";
 
 import { buildStatic } from "./build.mjs";
-import { renderPortableText } from "./html.mjs";
+import { publicUrl, renderPortableText, withBase } from "./html.mjs";
 
 test("portable text escapes text and drops unsafe links", () => {
 	const html = renderPortableText([
@@ -100,6 +100,60 @@ test("unsafe slugs are not written outside the output directory", async () => {
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
+});
+
+test("subdirectory deploy keeps one /emdash-test prefix", async () => {
+	const outDir = await mkdtemp(path.join(tmpdir(), "emdash-base-"));
+	const site = "https://test-cyujo.com/emdash-test";
+	try {
+		await buildStatic({
+			STATIC_OUT_DIR: outDir,
+			SITE_BASE: "/emdash-test",
+			SITE_URL: site,
+			SITE_TITLE: "サブディレクトリ",
+		});
+		const home = await readFile(path.join(outDir, "index.html"), "utf8");
+		assert.match(home, /href="\/emdash-test\/"/);
+		assert.match(home, /href="\/emdash-test\/assets\/site\.css"/);
+		assert.match(home, /href="\/emdash-test\/favicon\.svg"/);
+		assert.match(home, /href="\/emdash-test\/posts\/xserver-ni-dasu\/"/);
+		assert.match(home, /rel="canonical" href="https:\/\/test-cyujo\.com\/emdash-test\/"/);
+		assert.equal(home.includes("/emdash-test/emdash-test"), false);
+
+		const post = await readFile(path.join(outDir, "posts", "xserver-ni-dasu", "index.html"), "utf8");
+		assert.match(post, /src="\/emdash-test\/assets\/media\/[a-f0-9]+\.svg"/);
+		assert.match(post, /href="\/emdash-test\/posts\/"/);
+		assert.match(post, /rel="canonical" href="https:\/\/test-cyujo\.com\/emdash-test\/posts\/xserver-ni-dasu\/"/);
+		assert.match(post, /property="og:image" content="https:\/\/test-cyujo\.com\/emdash-test\/assets\/media\//);
+		assert.match(post, /href="https:\/\/docs\.emdashcms\.com\/reference\/rest-api\/"/);
+		assert.equal(post.includes("/emdash-test/emdash-test"), false);
+
+		const missing = await readFile(path.join(outDir, "404.html"), "utf8");
+		assert.match(missing, /href="\/emdash-test\/"/);
+		const htaccess = await readFile(path.join(outDir, ".htaccess"), "utf8");
+		assert.match(htaccess, /ErrorDocument 404 \/emdash-test\/404\.html/);
+
+		const sitemap = await readFile(path.join(outDir, "sitemap.xml"), "utf8");
+		assert.match(sitemap, /<loc>https:\/\/test-cyujo\.com\/emdash-test\/<\/loc>/);
+		assert.match(sitemap, /<loc>https:\/\/test-cyujo\.com\/emdash-test\/posts\/xserver-ni-dasu\/<\/loc>/);
+		assert.equal(sitemap.includes("/emdash-test/emdash-test"), false);
+		const rss = await readFile(path.join(outDir, "rss.xml"), "utf8");
+		assert.match(rss, /<link>https:\/\/test-cyujo\.com\/emdash-test\/<\/link>/);
+		assert.equal(rss.includes("/emdash-test/emdash-test"), false);
+	} finally {
+		await rm(outDir, { recursive: true, force: true });
+	}
+});
+
+test("root-relative content links pick up SITE_BASE once", () => {
+	const html = renderPortableText(
+		"See [the archive](/posts/) and [the docs](https://docs.emdashcms.com/).",
+		(src) => src,
+		(href) => withBase("/emdash-test", href),
+	);
+	assert.match(html, /href="\/emdash-test\/posts\/"/);
+	assert.match(html, /href="https:\/\/docs\.emdashcms\.com\/"/);
+	assert.equal(publicUrl("https://test-cyujo.com/emdash-test", "/emdash-test/posts/"), "https://test-cyujo.com/emdash-test/posts/");
 });
 
 test("CI refuses to publish the sample when the API is required", async () => {
