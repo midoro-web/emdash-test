@@ -8,6 +8,7 @@
 		{
 			"binding": "DB",
 			"database_name": "emdash-test",
+			"database_id": "a228d2fd-f634-475b-88ec-3001cb381203",
 		},
 	],
 	"r2_buckets": [
