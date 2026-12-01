@@ -269,3 +269,27 @@ test("pages, taxonomy terms, and the menu are written under SITE_BASE", async ()
 		await rm(root, { recursive: true, force: true });
 	}
 });
+
+test("pages stay out of search engines until SITE_ALLOW_INDEXING is set", async () => {
+	const root = await mkdtemp(path.join(tmpdir(), "emdash-noindex-"));
+	const contentFile = path.join(root, "posts.json");
+	await writeFile(
+		contentFile,
+		JSON.stringify([{ id: "a", slug: "a", status: "published", data: { title: "A", content: "本文" } }]),
+	);
+	try {
+		const hidden = path.join(root, "hidden");
+		await buildStatic({ STATIC_OUT_DIR: hidden, EMDASH_CONTENT_FILE: contentFile });
+		for (const page of ["index.html", path.join("posts", "index.html"), path.join("posts", "a", "index.html")]) {
+			assert.match(await readFile(path.join(hidden, page), "utf8"), /<meta name="robots" content="noindex">/);
+		}
+		assert.match(await readFile(path.join(hidden, ".htaccess"), "utf8"), /Header set X-Robots-Tag "noindex, nofollow"/);
+
+		const open = path.join(root, "open");
+		await buildStatic({ STATIC_OUT_DIR: open, EMDASH_CONTENT_FILE: contentFile, SITE_ALLOW_INDEXING: "1" });
+		assert.equal((await readFile(path.join(open, "posts", "a", "index.html"), "utf8")).includes("noindex"), false);
+		assert.equal((await readFile(path.join(open, ".htaccess"), "utf8")).includes("X-Robots-Tag"), false);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

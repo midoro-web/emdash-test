@@ -218,6 +218,7 @@ npx emdash migrate --take-over-lock <id> --wrangler-config wrangler.jsonc
 | `SITE_URL` | 公開 URL。サブディレクトリも含めてよい。例: `https://test-cyujo.com/emdash-test` | sitemap と RSS は作らない |
 | `SITE_LANG` | HTML の言語 | `ja` |
 | `SITE_TIMEZONE` | 日付のタイムゾーン | `Asia/Tokyo` |
+| `SITE_ALLOW_INDEXING` | `1` で検索エンジンに公開する。未設定の間は全ページに `noindex` を付け、`.htaccess` で `X-Robots-Tag: noindex, nofollow` も返す（RSS・画像も対象）。本公開のときに GitHub Secrets に `1` を設定する | 未設定（noindex） |
 | `SITE_BASE` | ドメイン直下でないときの URL パス。例: `/emdash-test` | ドメイン直下 |
 
 `EMDASH_URL` または `EMDASH_TOKEN` が空のまま Actions が走ると、ビルドは失敗します。サンプル記事で本番ディレクトリを上書きしないためです。
