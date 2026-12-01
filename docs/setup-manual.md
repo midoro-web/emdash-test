@@ -316,9 +316,23 @@ CF-Access-Client-Secret: xxxxxxxxxxxxxxxxxxxxxxxx
    | 画像が出る | ブラウザ |
    | 検索（`/blog/search/?q=語句`）で結果が出る | ブラウザ |
    | 存在しない URL で 404 ページ | ブラウザ |
-   | noindex が付いている | `curl -sI https://example.com/blog/ \| grep -i x-robots` で `X-Robots-Tag: noindex, nofollow` |
+   | noindex が付いている | 下の「noindex の確かめ方」 |
 
 失敗したら [13. つまずきやすい所](#13-つまずきやすい所) を見てください。
+
+### noindex の確かめ方
+
+本公開まで、全ページに次の 2 つが付きます。
+
+- HTTP ヘッダー `X-Robots-Tag: noindex, nofollow`（RSS や画像にも付く）
+- ページ内の `<meta name="robots" content="noindex, nofollow">`
+
+meta タグは `<head>` の中にありますが、手前に 1 行の長いフォント指定（`<style>`）があるため、ソースを上から眺めても**見落としやすい**です。次のどれかで確かめます。
+
+- `Ctrl+U` でソースを開き、`Ctrl+F` で `robots` を検索する
+- `F12` → **Elements** で `<head>` を開く
+- `F12` → **Network** → 再読み込み → 一番上のリクエストの **Response Headers** で `X-Robots-Tag` を見る
+- コマンドなら `curl -sI https://example.com/blog/ | grep -i x-robots`
 
 ---
 
@@ -345,7 +359,9 @@ CF-Access-Client-Secret: xxxxxxxxxxxxxxxxxxxxxxxx
 
 1. **EmDash の管理画面**: サイト設定のステージング（検索エンジンから隠す設定）を解除します。初期設定で作ったサイトは、最初はステージングになっています。
 2. **GitHub Secrets**: `SITE_ALLOW_INDEXING` を `1` で登録します。
-3. Actions を実行し、`X-Robots-Tag` が消え、ページの `<meta name="robots">` が無くなったことを確認します。
+3. Actions を実行し、`X-Robots-Tag` が消え、ページの `<meta name="robots">` が無くなったことを確認します（確かめ方は [9 章](#noindex-の確かめ方)）。
+
+ドメイン直下の `robots.txt` も確認します。サブディレクトリに置いた場合（例: `/blog/`）、検索エンジンが読むのはドメイン直下の `https://example.com/robots.txt` だけです。ここが `Disallow: /` のままだと、noindex を外してもクロールされません。
 
 ---
 
@@ -381,8 +397,13 @@ CF-Access-Client-Secret: xxxxxxxxxxxxxxxxxxxxxxxx
 | ビルドが `Establishing remote connection` の後で失敗 | `CLOUDFLARE_API_TOKEN` の権限不足、`CLOUDFLARE_ACCOUNT_ID` の誤り | 手順 6-3 |
 | Worker が **HTTP 503**（`Database migrations are required`） | D1 にマイグレーションが当たっていない | 手順 4-5 |
 | 新しく作ったページだけ Xserver で 404 | 動的ページに `getStaticPaths()` が無い | 手順 12 の注意 |
+| ソースを見ても noindex が見当たらない | 長い `<style>` の後ろにあって見落としている | [9 章](#noindex-の確かめ方)の方法で検索する |
+| フォームで `Your message could not be sent`、Worker のログに `CONTACT_TO must be ...`（古い版では `Resend returned HTTP 422: Invalid to field`） | `CONTACT_TO` に余計な文字（引用符、全角の `＠`、コピーで混ざった見えない文字）が入った | [15-5](#15-5-worker-の設定とデプロイ)。値をキーボードで直接入力し直す |
+| フォームで `Your message could not be sent`、ログに `CONTACT_FROM is missing` | `wrangler secret put` が途中で中断して登録されなかった | `npx wrangler secret list --config workers/contact/wrangler.jsonc` で 4 つあるか確認し、足りないものを入れ直す |
+| フォームで `The contact form is not available yet` | ビルド時に `CONTACT_ENDPOINT` か `TURNSTILE_SITE_KEY` が無い | GitHub Secrets を登録して公開ワークフローを実行し直す |
+| `wrangler secret put` で設定ファイルが見つからないというエラー | リポジトリのフォルダ以外で実行した（`--config workers/contact/wrangler.jsonc` はリポジトリからの相対パス） | リポジトリのフォルダ（`package.json` がある場所）に移動してから実行する |
 
-ログの読み方の詳細は README の「Cloudflare Access で 403 になるとき」にあります。
+ログの読み方の詳細は README の「Cloudflare Access で 403 になるとき」と「メールフォーム」にあります。フォームの Worker のログは、`npx wrangler tail <Worker 名>` を実行したまま送信すると、その場で見られます。
 
 ---
 
@@ -400,40 +421,143 @@ CF-Access-Client-Secret: xxxxxxxxxxxxxxxxxxxxxxxx
 
 `/contact/` の問い合わせフォームは、Xserver を静的なままにするため、送信の受け取りをフォーム専用の Worker（`workers/contact/`）に任せ、Resend でメールにします。EmDash の Worker とは別なので、Access にも穴を空けません。仕組みと確認方法の詳細は README の「メールフォーム（/contact/）」にあります。
 
-1. **送信元のアドレスを決める**: 例 `noreply@send.example.com`。送信専用のサブドメインにすると、既存のメールの SPF に影響しません。
-2. **Resend**
-   - アカウントを作り、**Domains** で 1 のドメインを追加します。
-   - 表示された DNS レコード（DKIM の TXT、SPF の MX と TXT）を、Xserver のサーバーパネルの **DNSレコード設定**に追加します。Verified になるまで待ちます（数分〜数時間）。
-   - **API Keys** で **Sending access** のキーを作り、控えます。
-3. **Turnstile**（Cloudflare ダッシュボード → **Turnstile → ウィジェットを追加**）
-   - ホスト名: 公開サイトのドメイン（例: `example.com`）
-   - モード: **Managed**
-   - サイトキーとシークレットキーを控えます。
-4. **Worker の設定とデプロイ**
-   - `workers/contact/wrangler.jsonc` の `name`、`ALLOWED_ORIGINS`（例: `https://example.com`）、`TURNSTILE_HOSTNAMES`（例: `example.com`）を書き換えます。
-   - 秘密値を入れてデプロイします。
+```
+/contact/（Xserver の静的ページ）
+  └ JavaScript で送信 → フォーム専用 Worker（Cloudflare）
+       ・Origin の確認 → 回数制限 → Turnstile の検証
+       └ Resend → 受け取りアドレスにメール（Reply-To は送信者）
+```
 
-     ```bash
-     npx wrangler secret put RESEND_API_KEY --config workers/contact/wrangler.jsonc
-     npx wrangler secret put TURNSTILE_SECRET_KEY --config workers/contact/wrangler.jsonc
-     npx wrangler secret put CONTACT_TO --config workers/contact/wrangler.jsonc
-     npx wrangler secret put CONTACT_FROM --config workers/contact/wrangler.jsonc
-     npm run deploy:contact
-     ```
+### 15-1. アドレスを決める
 
-     `CONTACT_TO` は受け取るアドレス、`CONTACT_FROM` は `サイト名 <noreply@send.example.com>` の形です。
-   - 表示された `https://<Worker 名>.<サブドメイン>.workers.dev` を控えます。
-5. **GitHub Secrets** に 2 つ足します。
+| 役割 | 例 | 備考 |
+| --- | --- | --- |
+| 受け取り（`CONTACT_TO`） | `contact@example.com` | Xserver の **メールアカウント設定**で作っておく。無いと配達できない |
+| 送信元（`CONTACT_FROM`） | `contact-send@example.com` | 送信専用。メールアカウントは無くてよい |
+
+送信元はルートドメイン（`@example.com`）で大丈夫です。Resend は SPF を `send.example.com` などのサブドメイン側に置くので、ドメイン直下の既存の SPF・MX には触りません。今のメールの送受信もそのままです。
+
+### 15-2. Resend にドメインを登録する
+
+1. <https://resend.com> でアカウントを作ります。
+2. **Domains → Add Domain** でドメイン（例: `example.com`）を追加します。リージョンは **Tokyo** を選べます。
+3. 表示される DNS レコードを控えます。2026 年 12 月時点の画面では次の 3 つでした（以前の MX・TXT 形式とは違います）。
+
+   | 区分 | 種別 | 名前 | 内容 |
+   | --- | --- | --- | --- |
+   | Domain Verification（DKIM） | TXT | `resend._domainkey` | `p=MIGfMA...IDAQAB`（長い文字列） |
+   | Enable Sending（SPF） | CNAME | `rsend` | `rsend-apne1.forge.rmta.net` のような値 |
+   | Enable Sending（SPF） | CNAME | `send` | `send.forge.rmta.net` のような値 |
+
+   画面では値の途中が `[...]` で省略されています。行をクリックして**全文をコピー**してください。DKIM は 1 文字欠けても認証に失敗します。
+
+4. **「Enable receiving」は OFF のままにします。** ON にすると、ドメインの受信先（MX）を Resend に向けるよう求められ、既存のメールボックスに届かなくなる恐れがあります。フォームは送信しか使いません。
+
+### 15-3. Xserver に DNS レコードを追加する
+
+サーバーパネルの **DNSレコード設定** → ドメインを選ぶ → **DNSレコード追加** で、15-2 の 3 つを 1 つずつ追加します。
+
+- ホスト名には `resend._domainkey`、`rsend`、`send` だけを入れます（`.example.com` は自動で付きます）。
+- 既存のレコード（ドメイン直下の MX、SPF の TXT）は変更・削除しません。
+- 反映を確かめるコマンド（PowerShell・コマンドプロンプト）:
+
+  ```bash
+  nslookup -type=TXT resend._domainkey.example.com 1.1.1.1
+  nslookup -type=CNAME send.example.com 1.1.1.1
+  ```
+
+追加したら Resend の **I've added the records**（または **Verify**）を押し、**Verified** になるのを待ちます。
+
+### 15-4. API キーと Turnstile
+
+1. **Resend の API キー**: **API Keys → Create API Key** で、Permission **Sending access**、Domain は登録したドメインだけにします。表示された `re_...` は一度しか出ません。**チャットやメールに貼らず**、15-5 で Worker に直接登録します（このキーがあれば、そのドメインの任意のアドレス名義で送れてしまうため）。
+2. **Turnstile**: Cloudflare ダッシュボード → **Turnstile → ウィジェットを追加**。ホスト名は公開サイトのドメイン（例: `example.com`）、モードは **Managed**。
+   - **サイトキー**（`0x4AAAA...`）は公開してよい値です。15-6 で使います。
+   - **シークレットキー**は秘密です。15-5 で Worker に直接登録します。
+
+### 15-5. Worker の設定とデプロイ
+
+1. `workers/contact/wrangler.jsonc` の `name`、`ALLOWED_ORIGINS`（例: `https://example.com`）、`TURNSTILE_HOSTNAMES`（例: `example.com`）を書き換えます。
+2. **リポジトリのフォルダ**（`package.json` がある場所）で、秘密値を 4 つ登録します。それぞれ値の入力を求められます（入力した文字は表示されません）。初回に Worker を作るか聞かれたら `y` です。
+
+   ```bash
+   npx wrangler secret put RESEND_API_KEY --config workers/contact/wrangler.jsonc
+   npx wrangler secret put TURNSTILE_SECRET_KEY --config workers/contact/wrangler.jsonc
+   npx wrangler secret put CONTACT_TO --config workers/contact/wrangler.jsonc
+   npx wrangler secret put CONTACT_FROM --config workers/contact/wrangler.jsonc
+   ```
+
+   | 名前 | 入力する値 |
+   | --- | --- |
+   | `RESEND_API_KEY` | 15-4 の `re_...` |
+   | `TURNSTILE_SECRET_KEY` | 15-4 のシークレットキー |
+   | `CONTACT_TO` | `contact@example.com`（**値だけ**。引用符や `CONTACT_TO=` は付けない） |
+   | `CONTACT_FROM` | `My Blog お問い合わせ <contact-send@example.com>` |
+
+   アドレスは**キーボードで直接入力**するのが確実です。コピーで引用符や全角文字、見えない文字が混ざると、送信のたびに失敗します（実際に起きました）。
+
+3. 4 つとも入ったか確認します。`Success!` が出なかったもの（途中で中断したもの）は登録されていません。
+
+   ```bash
+   npx wrangler secret list --config workers/contact/wrangler.jsonc
+   ```
+
+4. デプロイします。表示された `https://<Worker 名>.<サブドメイン>.workers.dev` を控えます。
+
+   ```bash
+   npm run deploy:contact
+   ```
+
+5. 設定を確かめます。入力が空の送信を送り、`invalid` が返れば秘密値は揃っています（`not_configured` なら 3 に戻る）。
+
+   ```bash
+   curl -s -X POST -H "Origin: https://example.com" -F name= https://<Worker 名>.<サブドメイン>.workers.dev
+   ```
+
+### 15-6. サイトにフォームを出す
+
+1. **GitHub Secrets** に 2 つ足します（どちらも公開してよい値）。
 
    | Name | 値 |
    | --- | --- |
-   | `CONTACT_ENDPOINT` | 4 の Worker の URL |
-   | `TURNSTILE_SITE_KEY` | 3 のサイトキー |
+   | `CONTACT_ENDPOINT` | 15-5 の Worker の URL |
+   | `TURNSTILE_SITE_KEY` | 15-4 のサイトキー |
 
-6. 公開ワークフローを実行し、管理画面の **Menus** で `primary` にカスタム URL `/contact` を足します（メニューの変更は次の公開で反映）。
-7. `/contact/` から送信して、メールが届くこと、そのメールに返信すると送信者宛てになることを確かめます。
+2. 公開ワークフローを実行します。`/contact/` にフォームが出ます（Secrets が無い間は「not available yet」と表示）。
+3. 管理画面の **Menus** で `primary` にカスタム URL `/contact` を足します（次の公開で反映）。
 
-> **注意**: 問い合わせの内容（名前・メールアドレス）は Cloudflare と Resend（どちらも米国の事業者）を通ります。プライバシーポリシーで説明しておいてください。Resend の無料枠（1 日 100 通程度）を超えると届かなくなるので、Worker には 1 人 3 通/分・全体 10 通/分の制限を入れてあります。
+### 15-7. 送信テストと受信確認
+
+1. 別のターミナルで Worker のログを流しておくと、失敗したときに原因がその場でわかります。
+
+   ```bash
+   npx wrangler tail <Worker 名> --format pretty
+   ```
+
+2. `/contact/` から送信し、ボタンの横の表示を確認します。
+
+   | 表示 | 意味 |
+   | --- | --- |
+   | Thanks — your message has been sent. | Resend が受け付けた。あとは受信側の確認 |
+   | Your message could not be sent... | Worker か Resend で失敗。ログを見る（[13 章](#13-つまずきやすい所)） |
+   | The bot check did not pass... | Turnstile の失敗。シークレットキーかホスト名を確認 |
+
+3. 受信を確認します。Xserver のメールを **Thunderbird** で読む場合の設定です（`sv0000` はサーバーパネルに表示されるサーバー番号）。
+
+   | | 受信サーバー | 送信サーバー |
+   | --- | --- | --- |
+   | プロトコル | IMAP | SMTP |
+   | ホスト名 | `sv0000.xserver.jp` | `sv0000.xserver.jp` |
+   | ポート | 993 | 465 |
+   | 接続の保護 | SSL/TLS | SSL/TLS |
+   | 認証方式 | 通常のパスワード認証 | 通常のパスワード認証 |
+   | ユーザー名 | メールアドレス全体 | メールアドレス全体 |
+
+   Thunderbird の **アカウント設定 → アカウント操作 → メールアカウントを追加** で、名前・アドレス・パスワードを入れて **手動設定** を選び、上の値を入れます。ホスト名は `nslookup -type=TXT example.com` で見える SPF の `+a:sv0000.xserver.jp` からも分かります。
+
+4. 「[お問い合わせ] …」のメールが届くこと（迷惑メールフォルダも確認）、**返信**の宛先が送信者のアドレスになることを確かめます。Resend の **Emails** 画面では、送ったメールの状態（Delivered、Bounced など）が見られます。
+
+> **注意**: 問い合わせの内容（名前・メールアドレス）は Cloudflare と Resend（どちらも米国の事業者）を通ります。プライバシーポリシーで説明しておいてください。Resend の無料枠（1 日 100 通程度）を超えると届かなくなるので、Worker には 1 人 3 通/分・全体 10 通/分の制限を入れてあります。送信内容はどこにも保存されず、送信者への自動返信もしません。
 
 ---
 
