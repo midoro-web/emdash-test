@@ -11,6 +11,9 @@ name: Preview Astro build on Xserver
 
 on:
   workflow_dispatch:
+  # Temporary: run from the PoC branch before the workflow is on main.
+  push:
+    branches: [poc/astro-static-xserver]
 
 concurrency:
   group: xserver-static-deploy
