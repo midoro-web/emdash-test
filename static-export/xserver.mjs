@@ -52,13 +52,23 @@ export function createUrlMapper({ base, siteOrigin, emdashUrl, media }) {
 		if (pathname.startsWith("/_emdash/")) return emdashUrl ? `${emdashUrl}${pathname}` : pathname;
 		return `${base}${pathname}`;
 	};
-	return (value) => {
+	const map = (value) => {
 		if (value.startsWith("/") && !value.startsWith("//")) return mapPath(value);
 		if (siteOrigin && value.startsWith(`${siteOrigin}/`)) {
 			const mapped = mapPath(value.slice(siteOrigin.length));
 			return mapped.startsWith("http") ? mapped : `${siteOrigin}${mapped}`;
 		}
 		return value;
+	};
+	return (value) => {
+		// Astro's /_image endpoint needs a server, so point at the original file.
+		const endpoint = value.match(/^[^?#]*\/_image\?([^#]*)/);
+		if (endpoint) {
+			const href = new URLSearchParams(endpoint[1].replaceAll("&amp;", "&")).get("href");
+			if (href && siteOrigin && href.startsWith(`${siteOrigin}/`)) return mapPath(href.slice(siteOrigin.length));
+			if (href) return map(href);
+		}
+		return map(value);
 	};
 }
 

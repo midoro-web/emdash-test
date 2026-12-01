@@ -308,3 +308,13 @@ test("the Xserver pass adds noindex only where no robots tag exists", () => {
 	const staged = '<html><head><meta name="robots" content="noindex, nofollow"></head></html>';
 	assert.equal(addNoIndex(staged), staged);
 });
+
+test("the Xserver pass replaces Astro image endpoint URLs with local media", () => {
+	const media = new Set();
+	const mapUrl = createUrlMapper({ base: "/emdash-test", siteOrigin: "https://test-cyujo.com", emdashUrl: "", media });
+	const endpoint = "/emdash-test/_image?href=https%3A%2F%2Ftest-cyujo.com%2F_emdash%2Fapi%2Fmedia%2Ffile%2F01XYZ.jpg&amp;w=1200&amp;h=800";
+	const html = `<img src="${endpoint}" srcset="${endpoint} 640w, ${endpoint} 1200w">`;
+	const out = rewriteDocument(html, mapUrl, "https://test-cyujo.com");
+	assert.equal(out, '<img src="/emdash-test/media/01XYZ.jpg" srcset="/emdash-test/media/01XYZ.jpg 640w, /emdash-test/media/01XYZ.jpg 1200w">');
+	assert.deepEqual([...media], ["01XYZ.jpg"]);
+});
