@@ -1,0 +1,13 @@
+{
+  "name": "@emdash-test/github-dispatch",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Ask GitHub Actions to republish the static site when an EmDash entry is published or unpublished.",
+  "exports": {
+    ".": "./index.js"
+  },
+  "peerDependencies": {
+    "emdash": "^1.5.0"
+  }
+}

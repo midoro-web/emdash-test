@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" role="img" aria-label="">
+  <rect width="1200" height="640" fill="#1d1a16"/>
+  <rect x="72" y="72" width="1056" height="496" fill="none" stroke="#e7a088" stroke-width="2"/>
+  <path d="M140 430V210h48l128 186 128-186h48v220h-46V292l-112 160h-36L186 292v138h-46z" fill="#f4f0e6"/>
+  <text x="140" y="500" fill="#b3a898" font-family="Georgia, serif" font-size="28">static export</text>
+</svg>
