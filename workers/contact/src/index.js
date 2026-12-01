@@ -24,9 +24,9 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
 	if (request.method !== "POST") return json({ ok: false, error: "method_not_allowed" }, 405, cors);
 	if (!cors) return json({ ok: false, error: "origin_not_allowed" }, 403);
 
-	const missing = ["RESEND_API_KEY", "TURNSTILE_SECRET_KEY", "CONTACT_TO", "CONTACT_FROM"].filter((name) => !env[name]);
-	if (missing.length) {
-		console.error(`Contact form is not configured: ${missing.join(", ")} missing.`);
+	const problems = configProblems(env);
+	if (problems.length) {
+		console.error(`Contact form is not configured: ${problems.join("; ")}.`);
 		return json({ ok: false, error: "not_configured" }, 503, cors);
 	}
 
@@ -66,6 +66,30 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
 		return json({ ok: false, error: "send_failed" }, 502, cors);
 	}
 	return json({ ok: true }, 200, cors);
+}
+
+/**
+ * Missing or malformed secrets, described without their values. Catches a
+ * pasted quote or full-width character before Resend rejects the message.
+ */
+export function configProblems(env) {
+	const problems = ["RESEND_API_KEY", "TURNSTILE_SECRET_KEY", "CONTACT_TO", "CONTACT_FROM"]
+		.filter((name) => !env[name])
+		.map((name) => `${name} is missing`);
+	const to = list(env.CONTACT_TO);
+	if (env.CONTACT_TO && (!to.length || !to.every(isAddress))) {
+		problems.push("CONTACT_TO must be email@example.com, or several separated by commas");
+	}
+	if (env.CONTACT_FROM && !isAddress(String(env.CONTACT_FROM).trim())) {
+		problems.push('CONTACT_FROM must be "Name <email@example.com>" or email@example.com');
+	}
+	return problems;
+}
+
+/** email@example.com or Name <email@example.com>, as Resend accepts. */
+function isAddress(value) {
+	const named = /^[^<>]*<([^<>]+)>$/.exec(value);
+	return EMAIL.test(named ? named[1] : value);
 }
 
 /** CORS headers for an allowed Origin, or null. */
