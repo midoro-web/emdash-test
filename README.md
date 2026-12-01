@@ -269,6 +269,55 @@ curl -X POST \
 
 EmDash には公開後のフック `content:afterPublish` があります。デモ用の `@emdash-cms/plugin-webhook-notifier` は保存・削除・アップロード向けで、GitHub の認証ヘッダーまでは面倒を見ません。そのため、このリポジトリでは公開と非公開だけを GitHub の API に渡すプラグインを同梱しています。
 
+## メールフォーム（/contact/）
+
+Xserver は静的ファイルのまま、送信の受け取りだけをフォーム専用の Worker（`workers/contact/`）が行います。EmDash の Worker とは別で、Access にも穴を空けません。
+
+```
+/contact/（Xserver の静的ページ）
+  └ JavaScript で送信 → フォーム専用 Worker
+       ・Origin の確認（ALLOWED_ORIGINS）
+       ・回数制限（1 人 3 通/分、全体 10 通/分）
+       ・Turnstile の検証（発行元のホスト名も確認）
+       └ Resend → CONTACT_TO にメール（Reply-To は送信者）
+```
+
+- 送信内容は保存しません。届くのはメールだけです。
+- 送信者への自動返信はしません（他人のアドレスに送る踏み台にされないため）。返信は、届いたメールにそのまま返信すれば送信者に届きます。
+- 人の目に見えない入力欄（ボット除け）に入力があった送信は、成功したふりをして捨てます。
+- `/contact/` は、ビルド時に `PUBLIC_CONTACT_ENDPOINT` と `PUBLIC_TURNSTILE_SITE_KEY` があるときだけフォームを出します。無いときは「準備中」と表示します。
+
+### 設定
+
+1. **Resend**: アカウントを作り、**Domains** で送信元のドメインを追加します。表示された DNS レコード（DKIM の TXT、SPF の MX と TXT）を、ドメインの DNS（Xserver ならサーバーパネルの **DNSレコード設定**）に追加し、Verified になるのを待ちます。送信専用のサブドメイン（例: `send.example.com`）を使うと、既存のメールの SPF に影響しません。**API Keys** で、**Sending access** のキーを作ります。
+2. **Turnstile**: Cloudflare ダッシュボードの **Turnstile → ウィジェットを追加** で、ホスト名に公開サイトのドメイン（例: `test-cyujo.com`）を入れ、モードは **Managed** にします。サイトキーとシークレットキーを控えます。
+3. **Worker**: `workers/contact/wrangler.jsonc` の `ALLOWED_ORIGINS`（例: `https://test-cyujo.com`）と `TURNSTILE_HOSTNAMES` を公開サイトに合わせ、秘密値を入れてデプロイします。
+
+   ```bash
+   npx wrangler secret put RESEND_API_KEY --config workers/contact/wrangler.jsonc
+   npx wrangler secret put TURNSTILE_SECRET_KEY --config workers/contact/wrangler.jsonc
+   npx wrangler secret put CONTACT_TO --config workers/contact/wrangler.jsonc
+   npx wrangler secret put CONTACT_FROM --config workers/contact/wrangler.jsonc
+   npm run deploy:contact
+   ```
+
+   `CONTACT_TO` は受け取るアドレス（複数ならカンマ区切り）、`CONTACT_FROM` は Resend で認証したドメインの送信元（例: `My Blog <noreply@send.example.com>`）です。デプロイ後に表示される `https://emdash-test-contact.<サブドメイン>.workers.dev` が送信先です。
+
+4. **GitHub Secrets**: `CONTACT_ENDPOINT`（3 の URL）と `TURNSTILE_SITE_KEY`（2 のサイトキー）を登録し、公開ワークフローを実行します。
+5. **メニュー**: 管理画面の **Menus** で `primary` に、カスタム URL `/contact` の項目を足します。
+
+### 確認
+
+`/contact/` から送信し、`CONTACT_TO` に「[お問い合わせ] …」のメールが届くこと、そのメールに返信すると送信者のアドレス宛てになることを確かめます。送れないときは `npx wrangler tail --config workers/contact/wrangler.jsonc` で Worker のログを見ます。
+
+| 画面の表示・ログ | 原因 |
+| --- | --- |
+| The contact form is not available yet | ビルド時に `CONTACT_ENDPOINT` か `TURNSTILE_SITE_KEY` が無い |
+| Your message could not be sent（ブラウザのコンソールに CORS エラー） | `ALLOWED_ORIGINS` が公開サイトの Origin と一致していない |
+| The bot check did not pass | Turnstile のシークレットキーの誤り、またはウィジェットのホスト名と `TURNSTILE_HOSTNAMES` の不一致 |
+| ログに `Contact form is not configured` | Worker の秘密値が足りない |
+| ログに `Resend returned HTTP 403` など | API キーの誤り、送信元ドメインが未認証、`CONTACT_FROM` のドメインが認証済みのものと違う |
+
 ## 静的サイトの形
 
 `dist-xserver/client<SITE_BASE>/` の中身が、そのまま配置先になります。ページは Astro テンプレート（`src/pages`）と同じです。
@@ -305,8 +354,9 @@ SITE_URL=https://test-cyujo.com/emdash-test
 | `npm run dev` | CMS の開発サーバー |
 | `npm run build` | Workers 向けの Astro ビルド |
 | `npm run deploy` | Workers へデプロイ |
+| `npm run deploy:contact` | メールフォームの Worker へデプロイ |
 | `npm run build:xserver` | Xserver 向けの静的 HTML（本番の D1 を読む） |
-| `npm test` | 後処理と GitHub 起動リクエストのテスト |
+| `npm test` | 後処理、メールフォームの Worker、GitHub 起動リクエストのテスト |
 
 ## うまくいかないとき
 

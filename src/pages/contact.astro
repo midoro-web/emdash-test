@@ -1,0 +1,230 @@
+---
+import Base from "../layouts/Base.astro";
+
+// The form posts to the contact Worker (workers/contact), which checks
+// Turnstile and mails the message through Resend. Both values are public
+// and come from the build environment; without them the page says the
+// form is not available instead of showing a form that cannot send.
+const endpoint = import.meta.env.PUBLIC_CONTACT_ENDPOINT ?? "";
+const siteKey = import.meta.env.PUBLIC_TURNSTILE_SITE_KEY ?? "";
+const configured = Boolean(endpoint && siteKey);
+---
+
+<Base title="Contact" description="Send a message to the author">
+	<header class="band intro">
+		<div class="frame">
+			<p class="eyebrow">Contact</p>
+			<h1 class="intro__title">Get in touch</h1>
+			<p class="intro__lead">
+				Questions, corrections, or anything else. Messages go straight to the
+				author's inbox, and replies come from a real person.
+			</p>
+		</div>
+	</header>
+
+	<section class="band section">
+		<div class="frame">
+			{
+				configured ? (
+					<form class="contact-form" data-contact-form novalidate>
+						<div class="contact-field">
+							<label for="contact-name">Name</label>
+							<input id="contact-name" name="name" type="text" autocomplete="name" maxlength="100" required />
+						</div>
+						<div class="contact-field">
+							<label for="contact-email">Email</label>
+							<input id="contact-email" name="email" type="email" autocomplete="email" maxlength="254" required />
+						</div>
+						<div class="contact-field">
+							<label for="contact-subject">
+								Subject <span class="contact-optional">(optional)</span>
+							</label>
+							<input id="contact-subject" name="subject" type="text" maxlength="150" />
+						</div>
+						<div class="contact-field">
+							<label for="contact-message">Message</label>
+							<textarea id="contact-message" name="message" rows="8" maxlength="5000" required />
+						</div>
+						{/* Hidden from people; bots that fill it are dropped. */}
+						<div class="contact-trap" aria-hidden="true">
+							<label for="contact-website">Website</label>
+							<input id="contact-website" name="website" type="text" tabindex="-1" autocomplete="off" />
+						</div>
+						<div class="cf-turnstile" data-sitekey={siteKey} data-theme="auto" data-size="flexible" />
+						<div class="contact-actions">
+							<button type="submit" class="btn">Send message</button>
+							<p class="contact-status" data-contact-status role="status" aria-live="polite" />
+						</div>
+						<noscript>
+							<p class="contact-status">This form needs JavaScript to check that you are not a bot.</p>
+						</noscript>
+					</form>
+				) : (
+					<div class="empty-state">
+						<h2 class="empty-state__title">The contact form is not available yet</h2>
+						<p class="empty-state__text">Please check back soon.</p>
+					</div>
+				)
+			}
+		</div>
+	</section>
+</Base>
+
+{
+	configured && (
+		<>
+			<script is:inline src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer />
+			<script is:inline define:vars={{ endpoint }}>
+				const form = document.querySelector("[data-contact-form]");
+				const status = form.querySelector("[data-contact-status]");
+				const button = form.querySelector("button[type=submit]");
+				const messages = {
+					invalid: "Please check the highlighted fields.",
+					verification_failed: "The bot check did not pass. Please try again.",
+					rate_limited: "Too many messages at once. Please wait a minute and try again.",
+				};
+				const say = (text, kind) => {
+					status.textContent = text;
+					status.dataset.kind = kind;
+				};
+
+				form.addEventListener("submit", async (event) => {
+					event.preventDefault();
+					for (const field of form.querySelectorAll("[aria-invalid]")) field.removeAttribute("aria-invalid");
+					if (!form.checkValidity()) {
+						for (const field of form.querySelectorAll(":invalid")) field.setAttribute("aria-invalid", "true");
+						form.querySelector(":invalid")?.focus();
+						say(messages.invalid, "error");
+						return;
+					}
+					const data = new FormData(form);
+					if (!data.get("cf-turnstile-response")) {
+						say("Please wait for the bot check to finish.", "error");
+						return;
+					}
+
+					button.disabled = true;
+					say("Sending…", "pending");
+					let result = { ok: false };
+					try {
+						const response = await fetch(endpoint, { method: "POST", body: data });
+						result = await response.json();
+					} catch {
+						result = { ok: false };
+					}
+					button.disabled = false;
+
+					if (result.ok) {
+						form.reset();
+						window.turnstile?.reset();
+						say("Thanks — your message has been sent.", "success");
+						return;
+					}
+					for (const name of result.fields ?? []) {
+						form.elements.namedItem(name)?.setAttribute("aria-invalid", "true");
+					}
+					window.turnstile?.reset();
+					say(messages[result.error] ?? "Your message could not be sent. Please try again later.", "error");
+				});
+			</script>
+		</>
+	)
+}
+
+<style>
+	.contact-form {
+		display: grid;
+		gap: var(--spacing-6);
+		max-width: var(--content-width);
+	}
+
+	.contact-field {
+		display: grid;
+		gap: var(--spacing-2);
+	}
+
+	.contact-field label {
+		font-size: var(--font-size-sm);
+		font-weight: 500;
+		color: var(--color-text);
+	}
+
+	.contact-optional {
+		font-weight: 400;
+		color: var(--color-muted);
+	}
+
+	.contact-field input,
+	.contact-field textarea {
+		display: block;
+		width: 100%;
+		padding: var(--spacing-3) var(--spacing-4);
+		border: 1px solid var(--color-border);
+		border-radius: var(--radius-lg);
+		background: var(--color-surface);
+		box-shadow: var(--shadow-sm);
+		color: var(--color-text);
+		font: inherit;
+		font-size: var(--font-size-base);
+		transition:
+			border-color var(--transition-fast),
+			box-shadow var(--transition-fast);
+	}
+
+	.contact-field textarea {
+		min-height: 12rem;
+		resize: vertical;
+		line-height: var(--leading-relaxed);
+	}
+
+	.contact-field input:hover,
+	.contact-field textarea:hover {
+		border-color: var(--color-border-strong);
+	}
+
+	/* Transparent rather than none so forced-colors mode still draws a ring */
+	.contact-field input:focus,
+	.contact-field textarea:focus {
+		outline: 2px solid transparent;
+		border-color: var(--color-muted);
+		box-shadow:
+			0 0 0 3px var(--color-brand-ring),
+			var(--shadow-sm);
+	}
+
+	.contact-field [aria-invalid="true"] {
+		border-color: var(--color-text);
+		box-shadow: 0 0 0 3px var(--color-brand-ring);
+	}
+
+	.contact-trap {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+	}
+
+	.contact-actions {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: var(--spacing-4);
+	}
+
+	.contact-status {
+		margin: 0;
+		font-size: var(--font-size-sm);
+		color: var(--color-text-secondary);
+	}
+
+	.contact-status[data-kind="success"] {
+		color: var(--color-text);
+		font-weight: 500;
+	}
+
+	.contact-status[data-kind="error"] {
+		color: var(--color-text);
+	}
+</style>

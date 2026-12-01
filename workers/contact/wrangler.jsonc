@@ -1,0 +1,44 @@
+{
+	// Contact form endpoint for the static site on Xserver. Separate from the
+	// EmDash Worker, which stays behind Cloudflare Access.
+	//
+	//   npx wrangler deploy --config workers/contact/wrangler.jsonc
+	//
+	// Secrets (npx wrangler secret put <NAME> --config workers/contact/wrangler.jsonc):
+	//   RESEND_API_KEY        Resend API key (sending access)
+	//   TURNSTILE_SECRET_KEY  Turnstile widget secret key
+	//   CONTACT_TO            Where messages go. Comma-separated for several.
+	//   CONTACT_FROM          Sender on a domain verified in Resend,
+	//                         e.g. "My Blog <noreply@example.com>"
+	"$schema": "../../node_modules/wrangler/config-schema.json",
+	"name": "emdash-test-contact",
+	"main": "./src/index.js",
+	"compatibility_date": "2026-02-24",
+	// The form posts to https://<name>.<subdomain>.workers.dev. No per-version
+	// preview URLs: they would be extra public entry points.
+	"workers_dev": true,
+	"preview_urls": false,
+	"vars": {
+		// Pages allowed to post here (scheme and host, comma-separated).
+		"ALLOWED_ORIGINS": "https://test-cyujo.com",
+		// Hostnames the Turnstile token must have been issued on.
+		"TURNSTILE_HOSTNAMES": "test-cyujo.com",
+		"SUBJECT_PREFIX": "[お問い合わせ]",
+	},
+	"ratelimits": [
+		{
+			// One visitor: 3 messages a minute.
+			"name": "CONTACT_IP_LIMITER",
+			"namespace_id": "4201",
+			"simple": { "limit": 3, "period": 60 },
+		},
+		{
+			// Everyone together: 10 a minute, so a burst cannot use up the
+			// Resend daily quota.
+			"name": "CONTACT_GLOBAL_LIMITER",
+			"namespace_id": "4202",
+			"simple": { "limit": 10, "period": 60 },
+		},
+	],
+	"observability": { "enabled": true },
+}
