@@ -15,11 +15,12 @@
     "build": "astro build",
     "preview": "astro preview",
     "deploy": "astro build && wrangler deploy",
+    "deploy:contact": "wrangler deploy --config workers/contact/wrangler.jsonc",
     "migrate:remote": "emdash migrate --wrangler-config wrangler.jsonc",
     "migrate:remote:status": "emdash migrate --status --wrangler-config wrangler.jsonc",
     "migrate:remote:check": "emdash migrate --check --wrangler-config wrangler.jsonc",
     "build:xserver": "astro build --config astro.static.config.mjs && node static-export/xserver.mjs",
-    "test": "node --test static-export/xserver.test.mjs plugins/github-dispatch/dispatch.test.js",
+    "test": "node --test static-export/xserver.test.mjs workers/contact/src/index.test.js plugins/github-dispatch/dispatch.test.js",
     "typecheck": "astro check"
   },
   "dependencies": {

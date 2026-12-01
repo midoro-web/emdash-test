@@ -74,6 +74,9 @@ jobs:
           SITE_URL: ${{ secrets.SITE_URL }}
           SITE_BASE: ${{ secrets.SITE_BASE }}
           SITE_ALLOW_INDEXING: ${{ secrets.SITE_ALLOW_INDEXING }}
+          # Public values for the contact page (empty: the page says the form is not available).
+          PUBLIC_CONTACT_ENDPOINT: ${{ secrets.CONTACT_ENDPOINT }}
+          PUBLIC_TURNSTILE_SITE_KEY: ${{ secrets.TURNSTILE_SITE_KEY }}
         run: |
           set -euo pipefail
           : "${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN is required to read D1 and R2 at build time}"

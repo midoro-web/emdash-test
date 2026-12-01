@@ -20,6 +20,7 @@
 12. [日々の運用](#12-日々の運用)
 13. [つまずきやすい所](#13-つまずきやすい所)
 14. [この構成でできないこと](#14-この構成でできないこと)
+15. [メールフォームを付ける（任意）](#15-メールフォームを付ける任意)
 
 ---
 
@@ -389,9 +390,50 @@ CF-Access-Client-Secret: xxxxxxxxxxxxxxxxxxxxxxxx
 
 - **コメント**: 受け取るサーバーが無いので、静的サイトでは非表示です。
 - **入力するとすぐ候補が出る検索**: ヘッダーの検索欄は非表示です。検索は Pagefind の検索ページで行います。
-- **メールフォーム**: 未実装です。静的サイトのままにするなら、外部のフォームサービスか、フォーム専用の小さな Worker が候補です。
+- **サーバーで受けるフォーム**: Xserver に PHP や CGI は置きません。問い合わせは、フォーム専用の Worker で受けます（[15 章](#15-メールフォームを付ける任意)）。
 - **即時反映**: 公開から反映まで Actions の実行時間（1〜2 分）がかかります。
 - **記事一覧のページ送り**: 静的サイトでは全件を 1 ページに出します。記事がかなり増えたら、ページを分ける改修が必要です。
+
+---
+
+## 15. メールフォームを付ける（任意）
+
+`/contact/` の問い合わせフォームは、Xserver を静的なままにするため、送信の受け取りをフォーム専用の Worker（`workers/contact/`）に任せ、Resend でメールにします。EmDash の Worker とは別なので、Access にも穴を空けません。仕組みと確認方法の詳細は README の「メールフォーム（/contact/）」にあります。
+
+1. **送信元のアドレスを決める**: 例 `noreply@send.example.com`。送信専用のサブドメインにすると、既存のメールの SPF に影響しません。
+2. **Resend**
+   - アカウントを作り、**Domains** で 1 のドメインを追加します。
+   - 表示された DNS レコード（DKIM の TXT、SPF の MX と TXT）を、Xserver のサーバーパネルの **DNSレコード設定**に追加します。Verified になるまで待ちます（数分〜数時間）。
+   - **API Keys** で **Sending access** のキーを作り、控えます。
+3. **Turnstile**（Cloudflare ダッシュボード → **Turnstile → ウィジェットを追加**）
+   - ホスト名: 公開サイトのドメイン（例: `example.com`）
+   - モード: **Managed**
+   - サイトキーとシークレットキーを控えます。
+4. **Worker の設定とデプロイ**
+   - `workers/contact/wrangler.jsonc` の `name`、`ALLOWED_ORIGINS`（例: `https://example.com`）、`TURNSTILE_HOSTNAMES`（例: `example.com`）を書き換えます。
+   - 秘密値を入れてデプロイします。
+
+     ```bash
+     npx wrangler secret put RESEND_API_KEY --config workers/contact/wrangler.jsonc
+     npx wrangler secret put TURNSTILE_SECRET_KEY --config workers/contact/wrangler.jsonc
+     npx wrangler secret put CONTACT_TO --config workers/contact/wrangler.jsonc
+     npx wrangler secret put CONTACT_FROM --config workers/contact/wrangler.jsonc
+     npm run deploy:contact
+     ```
+
+     `CONTACT_TO` は受け取るアドレス、`CONTACT_FROM` は `サイト名 <noreply@send.example.com>` の形です。
+   - 表示された `https://<Worker 名>.<サブドメイン>.workers.dev` を控えます。
+5. **GitHub Secrets** に 2 つ足します。
+
+   | Name | 値 |
+   | --- | --- |
+   | `CONTACT_ENDPOINT` | 4 の Worker の URL |
+   | `TURNSTILE_SITE_KEY` | 3 のサイトキー |
+
+6. 公開ワークフローを実行し、管理画面の **Menus** で `primary` にカスタム URL `/contact` を足します（メニューの変更は次の公開で反映）。
+7. `/contact/` から送信して、メールが届くこと、そのメールに返信すると送信者宛てになることを確かめます。
+
+> **注意**: 問い合わせの内容（名前・メールアドレス）は Cloudflare と Resend（どちらも米国の事業者）を通ります。プライバシーポリシーで説明しておいてください。Resend の無料枠（1 日 100 通程度）を超えると届かなくなるので、Worker には 1 人 3 通/分・全体 10 通/分の制限を入れてあります。
 
 ---
 
@@ -412,4 +454,5 @@ CF-Access-Client-Secret: xxxxxxxxxxxxxxxxxxxxxxxx
 | `src/layouts/Base.astro` | ヘッダーの即時検索の非表示 |
 | `plugins/github-dispatch/` と `astro.config.mjs` の登録 | 記事の公開で GitHub を起動するプラグイン |
 | `.github/workflows/publish-xserver.yml` | ビルドと rsync |
-| `package.json` | `build:xserver` スクリプト、`pagefind` |
+| `package.json` | `build:xserver`・`deploy:contact` スクリプト、`pagefind` |
+| `workers/contact/`、`src/pages/contact.astro` | メールフォーム（15 章） |
