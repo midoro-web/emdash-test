@@ -73,6 +73,7 @@ jobs:
           SITE_LANG: ${{ secrets.SITE_LANG }}
           SITE_BASE: ${{ secrets.SITE_BASE }}
           SITE_TIMEZONE: ${{ secrets.SITE_TIMEZONE }}
+          SITE_ALLOW_INDEXING: ${{ secrets.SITE_ALLOW_INDEXING }}
         run: npm run build:static
 
       - name: Publish to Xserver

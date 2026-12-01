@@ -56,6 +56,8 @@ export async function buildStatic(env = process.env) {
 		loaded.source === "sample"
 			? "これは同梱のサンプル記事です。EMDASH_URL を設定すると、公開中の投稿を書き出します。"
 			: "";
+	// Search engines are kept out until SITE_ALLOW_INDEXING=1 is set at launch.
+	const noIndex = Boolean(sourceNote) || !allowIndexing(env);
 
 	await rm(outDir, { recursive: true, force: true });
 	await mkdir(outDir, { recursive: true });
@@ -72,7 +74,7 @@ export async function buildStatic(env = process.env) {
 	await writeFile(path.join(outDir, "assets", "site.css"), await readFile(path.join(here, "site.css")));
 	await writeFile(path.join(outDir, "favicon.svg"), await readFile(path.join(here, "favicon.svg")));
 
-	const context = { lang, base, siteTitle, siteUrl, timeZone, sourceNote, resolveUrl, posts, pages, taxonomies, tagline };
+	const context = { lang, base, siteTitle, siteUrl, timeZone, sourceNote, noIndex, resolveUrl, posts, pages, taxonomies, tagline };
 	context.nav = menuLinks(loaded.menu, context);
 	await writeFile(path.join(outDir, "index.html"), renderHome(context));
 	await mkdir(path.join(outDir, "posts"), { recursive: true });
@@ -95,7 +97,7 @@ export async function buildStatic(env = process.env) {
 		}
 	}
 	await writeFile(path.join(outDir, "404.html"), renderNotFound(context));
-	await writeFile(path.join(outDir, ".htaccess"), renderHtaccess(base));
+	await writeFile(path.join(outDir, ".htaccess"), renderHtaccess(base, noIndex));
 	await writeFile(path.join(outDir, "robots.txt"), "User-agent: *\nAllow: /\n");
 	if (siteUrl) {
 		await writeFile(path.join(outDir, "sitemap.xml"), renderSitemap(posts, context));
@@ -208,7 +210,7 @@ function renderHome(context) {
 		title: context.siteTitle,
 		description: context.tagline,
 		canonical: publicUrl(context.siteUrl, sitePath(context.base, "/")),
-		robots: context.sourceNote ? "noindex" : "",
+		robots: context.noIndex ? "noindex" : "",
 		body,
 	});
 }
@@ -228,7 +230,7 @@ function renderArchive(context) {
 		title: `すべての投稿 | ${context.siteTitle}`,
 		description: context.tagline,
 		canonical: publicUrl(context.siteUrl, sitePath(context.base, "/posts/")),
-		robots: context.sourceNote ? "noindex" : "",
+		robots: context.noIndex ? "noindex" : "",
 		body,
 	});
 }
@@ -263,7 +265,7 @@ function renderPost(post, context) {
         <div class="prose">${bodyHtml}</div>
       </article>`;
 	const canonical = publicUrl(context.siteUrl, href);
-	const robots = context.sourceNote || post.noIndex ? "noindex" : "";
+	const robots = context.noIndex || post.noIndex ? "noindex" : "";
 	return pageDocument({
 		...shell(context),
 		title: `${title} | ${context.siteTitle}`,
@@ -300,7 +302,7 @@ function renderPage(page, context) {
 		title: `${page.seoTitle || page.title} | ${context.siteTitle}`,
 		description: page.seoDescription || excerptOf(page),
 		canonical: publicUrl(context.siteUrl, pagePath(context, page)),
-		robots: context.sourceNote || page.noIndex ? "noindex" : "",
+		robots: context.noIndex || page.noIndex ? "noindex" : "",
 		body,
 	});
 }
@@ -320,7 +322,7 @@ function renderTerm(taxonomy, term, context) {
 		title: `${taxonomy.label}: ${term.label} | ${context.siteTitle}`,
 		description: `${taxonomy.label}「${term.label}」の投稿`,
 		canonical: publicUrl(context.siteUrl, termPath(context, taxonomy.name, term)),
-		robots: context.sourceNote ? "noindex" : "",
+		robots: context.noIndex ? "noindex" : "",
 		body,
 	});
 }
@@ -361,13 +363,27 @@ function shell(context) {
 	};
 }
 
-function renderHtaccess(base) {
+export function allowIndexing(env) {
+	return env.SITE_ALLOW_INDEXING === "1" || env.SITE_ALLOW_INDEXING === "true";
+}
+
+/**
+ * The X-Robots-Tag header also covers files without a robots meta tag,
+ * such as rss.xml, the sitemap, and images.
+ */
+export function renderHtaccess(base, noIndex) {
 	const missing = sitePath(base, "/404.html");
+	const robots = noIndex
+		? `<IfModule mod_headers.c>
+Header set X-Robots-Tag "noindex, nofollow"
+</IfModule>
+`
+		: "";
 	return `AddDefaultCharset UTF-8
 DirectoryIndex index.html
 Options -Indexes
 ErrorDocument 404 ${missing}
-`;
+${robots}`;
 }
 
 function renderSitemap(posts, context) {
