@@ -9,7 +9,8 @@ import { defineConfig } from "astro/config";
 
 import base from "./astro.config.mjs";
 
-const siteBase = process.env.SITE_BASE || "/emdash-test";
+// SITE_BASE="" or "/" publishes at the domain root; unset means /emdash-test.
+const siteBase = (process.env.SITE_BASE ?? "/emdash-test").replace(/^\/+|\/+$/g, "");
 const siteUrl = process.env.SITE_URL || "https://test-cyujo.com/emdash-test";
 
 /** Prerender the theme's own pages; EmDash's injected admin and API routes stay on demand. */
@@ -25,7 +26,7 @@ const prerenderSitePages = {
 export default defineConfig({
 	...base,
 	site: new URL(siteUrl).origin,
-	base: siteBase,
+	base: siteBase ? `/${siteBase}` : "/",
 	trailingSlash: "ignore",
 	build: { format: "directory" },
 	outDir: "dist-xserver",

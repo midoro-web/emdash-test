@@ -1,39 +1,40 @@
 # emdash-test
 
-EmDash で書いた投稿を静的 HTML に書き出し、エックスサーバー（Xserver）の Apache で公開するためのリポジトリです。
+EmDash で書いた投稿を、Astro テンプレートのまま静的 HTML にして、エックスサーバー（Xserver）の Apache で公開するためのリポジトリです。
 
 役割は二つに分かれています。
 
 - **CMS** は公式の EmDash Cloudflare ブログテンプレートです。管理画面と本文の編集は Cloudflare Workers（D1 と R2）で動きます。足場は `create-emdash@1.6.0` の `cloudflare:blog` で、依存関係の EmDash は 1.6.0 です。
-- **公開サイト** は `npm run build:static` が作るただの HTML / CSS / 画像です。サーバー側の実行環境は要りません。GitHub Actions がそれを `rsync --delete` で Xserver のドキュメントルートへ送ります。
+- **公開サイト** は、同じ Astro テンプレート（`src/`）を `npm run build:xserver` で静的 HTML にしたものです。サーバー側の実行環境は要りません。GitHub Actions がそれを `rsync --delete` で Xserver へ送ります。
+
+見た目や構成を変えるときは `src/` の Astro テンプレートを直して push します。Worker（`npm run deploy`）と Xserver（Actions）の両方が同じテンプレートを使います。
 
 管理画面は `https://<Workers のホスト>/_emdash/admin` です。読者が開く URL は Xserver 側です。
 
-## 投稿の読み取り方
+## 静的ビルドの仕組み
 
-静的ビルドは、動いている EmDash の REST API を公式クライアント `emdash/client` で読みます。
+`npm run build:xserver` は二段です。
 
-```http
-GET {EMDASH_URL}/_emdash/api/content/posts?status=published&limit=100&orderBy=publishedAt&order=desc
-Authorization: Bearer {EMDASH_TOKEN}
-```
+1. `astro build --config astro.static.config.mjs`
+   - `astro.config.mjs` を土台に、`base`（`SITE_BASE`、既定 `/emdash-test`）を付け、`src/pages` の全ページをビルド時に事前生成します。EmDash が自動で追加する管理画面と API のルートは対象外です。
+   - 事前生成は workerd で動き、`wrangler.static.jsonc` の `remote: true` の D1 と R2 を通して**本番のデータベースを読みます**。そのため Cloudflare の API トークン（CI）か `wrangler login`（手元）が必要です。読むのは公開中の内容だけで、下書きは出ません。
+   - 動的ページ（記事、固定ページ、カテゴリ、タグ、月別アーカイブ）は `src/utils/static-paths.ts` の `getStaticPaths()` でページを列挙します。Worker のビルドはこれを無視します。
+   - `import.meta.env.STATIC_EXPORT` が真になり、テンプレートはコメント欄と、ヘッダーの即時検索を出しません。一覧ページはページ送りの代わりに全件を1ページに出します。
+   - 画像の最適化は行いません（画像が Cloudflare Access の内側にあり、ビルドから取得できないため）。
+2. `node static-export/xserver.mjs`（後処理）
+   - ルートから書かれたリンク（テンプレート、CMS のメニュー、本文）と、RSS・OGP・canonical の絶対 URL を `SITE_BASE` 配下に書き換えます。管理画面へのリンクは `EMDASH_URL` に向けます。
+   - `/_emdash/api/media/file/*` の画像を Worker から（Access のサービストークン付きで）ダウンロードし、`media/` に置きます。Astro の `/_image?href=...` も同じファイルに向けます。
+   - Pagefind で記事と固定ページの本文（`data-pagefind-body`）の検索用索引を `pagefind/` に作ります。検索ページはブラウザ内でこの索引を引きます。
+   - 公開ページが読み込まない管理画面用の JS（約 19MB）を削除し、`.htaccess` を書き出します。
+   - `SITE_ALLOW_INDEXING=1` が無い間は、全ページに `noindex` を付け、`.htaccess` で `X-Robots-Tag: noindex, nofollow` を返します。
 
-続きがあるときはレスポンスの `nextCursor` をそのまま次のリクエストに渡します。`status=published` の一覧は公開中の本文（下書きの上書き前）を返すので、Xserver に下書きは出ません。画像は `/_emdash/api/media/file/...` などから同じビルドの中でダウンロードし、`assets/media/` に置きます。トークンは EmDash のホストにだけ付け、別ドメインの画像 URL には送りません。
+出力は `dist-xserver/client<SITE_BASE>/`（例: `dist-xserver/client/emdash-test/`）で、この中身がそのまま配置先になります。
 
-本文は Portable Text（見出し、リスト、強調、リンク、画像、コード、表）を HTML にします。配列ではなく Markdown 文字列で返ってきた場合も読めるようにしてあります。`htmlBlock` の生 HTML とスクリプトは実行せず、エスケープして表示します。
+### 静的サイトで動かないもの
 
-### 選ばなかった方法
-
-| 方法 | 見送りにした理由 |
-| --- | --- |
-| D1 を CI から直接読む | Cloudflare のトークンと、EmDash 内部のテーブル形に依存します。スキーマが変わると書き出しが黙って壊れます。 |
-| `emdash site export` のサイトパッケージ | サイト全体のスナップショットには向いていますが、管理者スコープが必要で、投稿の公開のたびにパッケージを展開するより重いです。 |
-| Workers 上の公開 HTML をスクレイプする | テーマのマークアップが変わると壊れます。API の方が契約として安定しています。 |
-| Astro の `output: "server"` をそのまま Apache に置く | Workers 用のサーバービルドであり、Apache では動きません。 |
-
-API 方式の弱点は、書き出しの瞬間に Workers が応答している必要があることです。止まっていると CI は失敗し、古いファイルを消してサンプルで上書きすることはしません（`EMDASH_REQUIRE_API=1`）。ローカルで URL を空にすると、同梱のサンプル記事でビルドできます。
-
-`EMDASH_CONTENT_FILE` に API と同じ形の JSON を渡すと、そのファイルだけを使います。通信なしで中身を確認したいときに使います。
+- コメント（投稿を受け取るサーバーが無いため非表示）
+- 管理画面のプレビューやビジュアル編集（Worker 側で使う）
+- 記事の公開から反映までは Actions の実行時間（1〜2 分）がかかる
 
 ## ローカルで動かす
 
@@ -55,30 +56,23 @@ npm run dev
 
 ブラウザで <http://localhost:4321/_emdash/admin> を開くと初期設定です。サイト名と管理者を入れ、テンプレートのサンプル記事を入れるかどうか選べます。公開サイトは <http://localhost:4321> です。
 
-静的 HTML だけを試すときは、URL を空のまま次を実行します。
+Xserver 向けの静的ビルドを手元で試すときは、`npx wrangler login` 済みの状態で次を実行します。本番の D1 を読みます。
 
 ```bash
-npm run build:static
+npm run build:xserver
+python3 -m http.server 4173 --directory dist-xserver/client
 ```
 
-出力は `dist-static/` です。一覧、`posts/<slug>/index.html`、CSS、サンプルの表紙画像、`.htaccess` が入ります。API から書き出すときは、固定ページ（`pages/<slug>/`）、公開記事が使っているカテゴリとタグの一覧（`category/<slug>/`・`tag/<slug>/`）も作ります。ヘッダーのナビゲーションは EmDash の `primary` メニューです（カスタム URL、記事、固定ページ、分類へのリンクに対応。書き出していないページを指す項目は出しません）。どれも `content:read` で読めます。確認用の簡易サーバー例:
+<http://localhost:4173/emdash-test/> で確認できます。`EMDASH_URL` などが空だと画像だけが欠けます（CI では失敗にします）。画像も取り込むときは、環境変数で次を渡します。トークンは管理画面の **Settings → API Tokens** で作り、スコープは `content:read` です。
 
 ```bash
-python3 -m http.server 4173 --directory dist-static
-```
-
-本番の記事で書き出すときは `.env` に次を足します。トークンは管理画面の **Settings → API Tokens** で作り、スコープは `content:read` です。サイト名を API から取りたいときは `settings:read` も付けます。無くても `SITE_TITLE` で足ります。メディアファイルの配信 URL は認証なしで読める想定です。
-
-```bash
-EMDASH_URL=https://cms.example.com
+EMDASH_URL=https://emdash-test.emdash-cyujo.workers.dev
 EMDASH_TOKEN=ec_pat_...
-SITE_URL=https://example.com
-npm run build:static
+EMDASH_HEADERS="CF-Access-Client-Id: ...
+CF-Access-Client-Secret: ..."
 ```
 
-localhost でトークンなしの開発バイパスを使う場合は、EmDash を起動したうえで `EMDASH_URL=http://localhost:4321` だけを渡します。
-
-Cloudflare Access のうしろにあるときは、EmDash CLI と同じ形式で追加ヘッダーを渡します。
+Worker が Cloudflare Access のうしろにあるので、画像のダウンロードには EmDash CLI と同じ形式の追加ヘッダー（サービストークン）が要ります。
 
 ```bash
 EMDASH_HEADERS="CF-Access-Client-Id: xxxxxxxx.access
@@ -89,7 +83,7 @@ CF-Access-Client-Secret: ..."
 
 ### Cloudflare Access で 403 になるとき
 
-API が 401・403 を返すかリダイレクトされると、ビルドはステータス、`cf-mitigated`・`cf-ray`・`server`・`content-type`・`location` などのレスポンスヘッダー、本文の先頭 400 文字、そして発生元の推定（`source:` 行）を出力します。
+画像のダウンロードが 401・403 を返すと、ビルドはステータス、`cf-mitigated`・`cf-ray`・`server`・`content-type`・`location` などのレスポンスヘッダー、本文の先頭 400 文字、そして発生元の推定（`source:` 行）を出力します。
 
 - `source: Cloudflare Access ...`（`cf-mitigated` か `cf-access-domain` ヘッダーがある、本文が `aud`・`ray_id` を含む JSON、Access のエラーページ、`*.cloudflareaccess.com` へのリダイレクト）: リクエストは Worker に届いていません。下の Access 側の設定を確認します。
 - `source: EmDash API ...`（JSON の `error.code` がある）: Access は通過しています。`EMDASH_TOKEN` の有効期限とスコープ（`content:read`）を確認します。
@@ -200,8 +194,12 @@ npx emdash migrate --take-over-lock <id> --wrangler-config wrangler.jsonc
 | `XSERVER_USER` | SSH ユーザー。通常はサーバー ID |
 | `XSERVER_SSH_KEY` | 秘密鍵の PEM 全体（`-----BEGIN ... PRIVATE KEY-----` から終わりまで）。パスフレーズなし |
 | `XSERVER_DEPLOY_PATH` | 配置先ディレクトリ。例: `/home/sv12345/example.com/public_html` |
-| `EMDASH_URL` | Workers 上の EmDash のオリジン。例: `https://cms.example.com` |
+| `CLOUDFLARE_API_TOKEN` | ビルド中に本番の D1 と R2 を読むためのトークン。アカウント権限 **D1: Edit**、**Workers R2 Storage: Edit**、**Workers Scripts: Edit**（リモートバインディングが一時的な Worker を使うため） |
+| `CLOUDFLARE_ACCOUNT_ID` | `npx wrangler whoami` の Account ID |
+| `EMDASH_URL` | Workers 上の EmDash のオリジン。画像のダウンロード元。例: `https://emdash-test.emdash-cyujo.workers.dev` |
 | `EMDASH_TOKEN` | API トークン。`content:read` |
+| `EMDASH_HEADERS` | Cloudflare Access のサービストークン。改行区切りの `名前: 値`（`CF-Access-Client-Id` と `CF-Access-Client-Secret`） |
+| `SITE_URL` | 公開 URL。サブディレクトリも含めてよい。例: `https://test-cyujo.com/emdash-test` |
 
 任意:
 
@@ -209,18 +207,12 @@ npx emdash migrate --take-over-lock <id> --wrangler-config wrangler.jsonc
 | --- | --- | --- |
 | `XSERVER_PORT` | SSH ポート | `10022` |
 | `XSERVER_RSYNC_EXCLUDES` | 消さないファイル名。カンマ区切り | なし |
-| `EMDASH_COLLECTION` | 書き出すコレクション | `posts` |
-| `EMDASH_PAGES_COLLECTION` | 固定ページのコレクション。空にすると書き出さない | `pages` |
-| `EMDASH_MENU` | ヘッダーに使うメニュー名。空にすると「投稿」へのリンクだけ | `primary` |
-| `EMDASH_HEADERS` | 追加リクエストヘッダー。改行区切りの `名前: 値` | なし |
-| `SITE_TITLE` | 静的サイトのタイトル | API のサイト名、それも無ければ「ノート」 |
-| `SITE_DESCRIPTION` | 説明文 | API のタグライン |
-| `SITE_URL` | 公開 URL。サブディレクトリも含めてよい。例: `https://test-cyujo.com/emdash-test` | sitemap と RSS は作らない |
-| `SITE_LANG` | HTML の言語 | `ja` |
-| `SITE_TIMEZONE` | 日付のタイムゾーン | `Asia/Tokyo` |
-| `SITE_BASE` | ドメイン直下でないときの URL パス。例: `/emdash-test` | ドメイン直下 |
+| `SITE_BASE` | ドメイン直下でないときの URL パス。例: `/emdash-test`。`/` でドメイン直下 | ドメイン直下 |
+| `SITE_ALLOW_INDEXING` | `1` で検索エンジンに公開する。未設定の間は全ページに `noindex` を付け、`.htaccess` で `X-Robots-Tag: noindex, nofollow` も返す（RSS・画像も対象）。本公開のときに `1` を設定する | 未設定（noindex） |
 
-`EMDASH_URL` または `EMDASH_TOKEN` が空のまま Actions が走ると、ビルドは失敗します。サンプル記事で本番ディレクトリを上書きしないためです。
+サイト名、タグライン、メニュー、ウィジェットは管理画面の設定がそのまま使われます。以前の `SITE_TITLE`・`SITE_DESCRIPTION`・`SITE_LANG`・`SITE_TIMEZONE`・`EMDASH_COLLECTION` などの Secrets は使わなくなりました。
+
+`CLOUDFLARE_API_TOKEN`・`EMDASH_URL`・`SITE_URL` が空のまま Actions が走ると、rsync の前に失敗します。D1 に届かないとき、画像を取得できないときも同じです。中途半端なサイトで公開中のファイルを消さないためです。
 
 ## デプロイが走るタイミング
 
@@ -277,18 +269,23 @@ EmDash には公開後のフック `content:afterPublish` があります。デ�
 
 ## 静的サイトの形
 
-`dist-static/` の中身が、そのままドキュメントルートになります。
+`dist-xserver/client<SITE_BASE>/` の中身が、そのまま配置先になります。ページは Astro テンプレート（`src/pages`）と同じです。
 
 | パス | 内容 |
 | --- | --- |
-| `index.html` | 投稿一覧 |
-| `posts/index.html` | 同じ一覧 |
-| `posts/<slug>/index.html` | 個別ページ |
-| `assets/site.css` | スタイル |
-| `assets/media/` | ダウンロードした画像 |
+| `index.html` | トップ（注目記事と最新の投稿） |
+| `posts/index.html` | 全記事の一覧 |
+| `posts/<slug>/index.html` | 記事 |
+| `pages/<slug>/index.html` | 固定ページ |
+| `category/<slug>/`・`tag/<slug>/` | カテゴリ・タグの一覧 |
+| `archives/<年>/`・`archives/<年>/<月>/` | 月別アーカイブのウィジェットのリンク先 |
+| `search/index.html` | 検索（Pagefind） |
+| `rss.xml` | RSS |
+| `_astro/` | CSS・JS・フォント |
+| `media/` | ダウンロードした画像 |
+| `pagefind/` | 検索の索引 |
 | `404.html` | 不明な URL |
-| `.htaccess` | UTF-8、ディレクトリ一覧の無効化、404 |
-| `sitemap.xml` / `rss.xml` | `SITE_URL` があるときだけ |
+| `.htaccess` | UTF-8、ディレクトリ一覧の無効化、404、本公開前の `X-Robots-Tag` |
 
 `https://test-cyujo.com/emdash-test/` のようにサブディレクトリで公開するときは、配置先 `XSERVER_DEPLOY_PATH` をそのディレクトリ（例: `/home/<サーバーID>/test-cyujo.com/public_html/emdash-test`）にし、次を設定します。
 
@@ -297,7 +294,7 @@ SITE_BASE=/emdash-test
 SITE_URL=https://test-cyujo.com/emdash-test
 ```
 
-リンク、CSS、画像は `/emdash-test/...` になります。`.htaccess` の `ErrorDocument` はドメインのドキュメントルートからのパス `/emdash-test/404.html` です。`SITE_URL` がすでにそのパスを含んでいても、canonical、sitemap、RSS では繰り返しません。
+リンク、CSS、画像は `/emdash-test/...` になります。`.htaccess` の `ErrorDocument` はドメインのドキュメントルートからのパス `/emdash-test/404.html` です。canonical、OGP、RSS の URL は `SITE_URL` のオリジンに `SITE_BASE` を付けた形です。
 
 ## コマンド
 
@@ -306,13 +303,14 @@ SITE_URL=https://test-cyujo.com/emdash-test
 | `npm run dev` | CMS の開発サーバー |
 | `npm run build` | Workers 向けの Astro ビルド |
 | `npm run deploy` | Workers へデプロイ |
-| `npm run build:static` | Apache 向けの静的 HTML |
-| `npm test` | 静的書き出しと GitHub 起動リクエストのテスト |
+| `npm run build:xserver` | Xserver 向けの静的 HTML（本番の D1 を読む） |
+| `npm test` | 後処理と GitHub 起動リクエストのテスト |
 
 ## うまくいかないとき
 
-- **Actions がサンプルを本番に置いた** ことは、`EMDASH_REQUIRE_API=1` のため起きない想定です。URL かトークンが空ならジョブは rsync の前に失敗します。
+- **ビルドが `Establishing remote connection` の後で失敗する** ときは、`CLOUDFLARE_API_TOKEN` の権限（D1・Workers R2 Storage・Workers Scripts の Edit）と `CLOUDFLARE_ACCOUNT_ID` を確認します。
+- **画像のダウンロードで 401・403** になるときは、上の「Cloudflare Access で 403 になるとき」を見ます。CI では画像が1枚でも取れないと rsync の前に失敗します。
 - **SSH は通るが rsync で失敗する** ときは、サーバーに `rsync` があるか、`XSERVER_DEPLOY_PATH` が実在するディレクトリかを確認します。
 - **鍵が拒否される** ときは、登録したのが `.pub` ではなく、Secret に入れたのが秘密鍵かを確認します。パスフレーズ付きの鍵は Actions では使えません。
-- **画像だけ CMS の URL のまま** なのは、ダウンロードに失敗したときです。ログに URL とステータスが出ます。ページ自体は出力します。
+- **テンプレートに新しいページを足したら Xserver で 404** になるときは、動的ルートなら `getStaticPaths()` を足したか、ルートから書いたリンクがサーバー側の処理（API や `?query`）に頼っていないかを確認します。
 - **公開したのに Xserver が古いまま** なときは、プラグインのログ（トークン未設定で skip していないか）と、Actions の実行履歴を見ます。スケジュールは日本時間の 3:00 と 15:00 です。

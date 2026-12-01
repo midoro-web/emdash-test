@@ -11,12 +11,20 @@ import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { normalizeBase } from "./html.mjs";
+import * as pagefind from "pagefind";
+
 import { describeResponse, parseHeaders } from "./http.mjs";
 
 const TEXT_FILES = /\.(html|xml)$/;
 const MEDIA_PREFIX = "/_emdash/api/media/file/";
 const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+
+/** "/emdash-test" from "emdash-test/", and "" for the domain root. */
+function normalizeBase(base) {
+	const value = String(base || "").trim();
+	if (!value || value === "/") return "";
+	return `/${value.replace(/^\/+|\/+$/g, "")}`;
+}
 
 function text(env, name, fallback = "") {
 	const value = env[name];
@@ -95,7 +103,10 @@ export function rewriteDocument(source, mapUrl, siteOrigin) {
 async function downloadMedia(keys, mediaDir, { emdashUrl, token, headers }) {
 	if (!keys.size) return;
 	if (!emdashUrl) {
-		console.warn(`${keys.size} media file(s) are referenced but EMDASH_URL is unset. They will be missing.`);
+		const message = `${keys.size} media file(s) are referenced but EMDASH_URL is unset.`;
+		// In CI, refuse to publish a site with missing images.
+		if (process.env.CI) throw new Error(message);
+		console.warn(`${message} They will be missing.`);
 		return;
 	}
 	await mkdir(mediaDir, { recursive: true });
@@ -153,6 +164,24 @@ async function pruneAssets(siteDir) {
 	console.log(`Kept ${keep.size} asset(s); removed ${removed} unused (${(bytes / 1024 / 1024).toFixed(1)} MB).`);
 }
 
+/**
+ * Write the Pagefind index the search page loads from <base>/pagefind/.
+ * Only post and page bodies are marked with data-pagefind-body.
+ */
+async function buildSearchIndex(siteDir) {
+	const { index, errors } = await pagefind.createIndex();
+	if (!index) throw new Error(`Pagefind did not start: ${errors.join("; ")}`);
+	try {
+		const added = await index.addDirectory({ path: siteDir });
+		if (added.errors.length) throw new Error(`Pagefind could not index the site: ${added.errors.join("; ")}`);
+		const written = await index.writeFiles({ outputPath: path.join(siteDir, "pagefind") });
+		if (written.errors.length) throw new Error(`Pagefind could not write the index: ${written.errors.join("; ")}`);
+		console.log(`Indexed ${added.page_count} page(s) for search.`);
+	} finally {
+		await pagefind.close();
+	}
+}
+
 /** Add a robots noindex tag unless the page already has a robots tag. */
 export function addNoIndex(html) {
 	if (/<meta\s+name="robots"/i.test(html)) return html;
@@ -168,7 +197,8 @@ function renderHtaccess(base, noIndex) {
 }
 
 export async function finishXserver(env = process.env) {
-	const base = normalizeBase(text(env, "SITE_BASE", "/emdash-test"));
+	// Same rule as astro.static.config.mjs: unset means /emdash-test.
+	const base = normalizeBase(env.SITE_BASE ?? "/emdash-test");
 	const siteUrl = text(env, "SITE_URL", "https://test-cyujo.com/emdash-test");
 	const siteOrigin = new URL(siteUrl).origin;
 	const emdashUrl = text(env, "EMDASH_URL").replace(/\/$/, "");
@@ -188,6 +218,7 @@ export async function finishXserver(env = process.env) {
 		if (noIndex && file.endsWith(".html")) out = addNoIndex(out);
 		if (out !== source) await writeFile(file, out);
 	}
+	await buildSearchIndex(siteDir);
 	await downloadMedia(media, path.join(siteDir, "media"), {
 		emdashUrl,
 		token: text(env, "EMDASH_TOKEN"),

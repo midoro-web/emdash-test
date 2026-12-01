@@ -157,7 +157,7 @@ const hasHeadings = (post.data.content ?? []).some(
 							</ul>
 						)
 					}
-					<h1 class="intro__title post-header__title" {...post.edit.title}>
+					<h1 class="intro__title post-header__title" data-pagefind-meta="title" {...post.edit.title}>
 						{post.data.title}
 					</h1>
 					{
@@ -236,7 +236,7 @@ const hasHeadings = (post.data.content ?? []).some(
 				</div>
 
 				<div class="post-main">
-					<div class="prose" data-post-content>
+					<div class="prose" data-post-content data-pagefind-body>
 						<PortableText value={post.data.content} />
 					</div>
 

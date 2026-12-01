@@ -36,7 +36,7 @@ This template ships with `.mcp.json`, `.cursor/mcp.json`, and `.vscode/mcp.json`
 
 ## Rules
 
-- All content pages must be server-rendered (`output: "server"`). No `getStaticPaths()` for CMS content.
+- All content pages must be server-rendered (`output: "server"`) on the Worker. The one exception is deliberate: `astro.static.config.mjs` prerenders the same pages for Xserver, so dynamic routes export `getStaticPaths()` from `src/utils/static-paths.ts` (the Worker build ignores it). A new dynamic route needs one too, and anything that needs a server at request time (comments, `?query` pages, API calls) must be hidden when `import.meta.env.STATIC_EXPORT` is true. See README "静的ビルドの仕組み".
 - Image fields are objects (`{ src, alt }`), not strings. Use `<Image image={...} />` from `"emdash/ui"`.
 - `entry.id` is the slug (for URLs). `entry.data.id` is the database ULID (for API calls like `getEntryTerms`).
 - When Astro's cache is enabled, pass content-query hints to `Astro.cache.set(cacheHint)`. Use the `WithCacheHint` variants for site settings, menus, taxonomies, and widget areas rendered by cached routes.
