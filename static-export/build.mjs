@@ -14,6 +14,7 @@ import {
 	sitePath,
 	withBase,
 } from "./html.mjs";
+import { parseHeaders } from "./http.mjs";
 import { localizeMedia } from "./media.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -27,19 +28,6 @@ function iso(value) {
 function text(env, name, fallback = "") {
 	const value = env[name];
 	return typeof value === "string" && value.trim() ? value.trim() : fallback;
-}
-
-function headerRecord(raw) {
-	const result = {};
-	if (!raw) return result;
-	for (const line of String(raw).split("\n")) {
-		const index = line.indexOf(":");
-		if (index === -1) continue;
-		const name = line.slice(0, index).trim();
-		const value = line.slice(index + 1).trim();
-		if (name) result[name] = value;
-	}
-	return result;
 }
 
 export async function buildStatic(env = process.env) {
@@ -70,7 +58,7 @@ export async function buildStatic(env = process.env) {
 		base,
 		emdashUrl: text(env, "EMDASH_URL").replace(/\/$/, ""),
 		token: text(env, "EMDASH_TOKEN"),
-		headers: headerRecord(env.EMDASH_HEADERS),
+		headers: parseHeaders(env.EMDASH_HEADERS, () => {}),
 	});
 
 	await writeFile(path.join(outDir, "assets", "site.css"), await readFile(path.join(here, "site.css")));

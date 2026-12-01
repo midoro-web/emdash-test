@@ -6,6 +6,7 @@ import test from "node:test";
 
 import { buildStatic } from "./build.mjs";
 import { publicUrl, renderPortableText, withBase } from "./html.mjs";
+import { describeHeaders, describeResponse, parseHeaders } from "./http.mjs";
 
 test("portable text escapes text and drops unsafe links", () => {
 	const html = renderPortableText([
@@ -166,4 +167,48 @@ test("CI refuses to publish the sample when the API is required", async () => {
 	} finally {
 		await rm(outDir, { recursive: true, force: true });
 	}
+});
+
+test("EMDASH_HEADERS accepts CRLF, a pasted backslash-n, padding, and quotes", () => {
+	const expected = { "CF-Access-Client-Id": "abc.access", "CF-Access-Client-Secret": "s3cret" };
+	const quiet = () => {};
+	assert.deepEqual(parseHeaders("CF-Access-Client-Id: abc.access\r\nCF-Access-Client-Secret: s3cret\r\n", quiet), expected);
+	assert.deepEqual(parseHeaders("CF-Access-Client-Id: abc.access\nCF-Access-Client-Secret: s3cret", quiet), expected);
+	assert.deepEqual(parseHeaders("﻿  CF-Access-Client-Id :  abc.access  \n\n CF-Access-Client-Secret: \"s3cret\" ", quiet), expected);
+
+	const warnings = [];
+	assert.deepEqual(parseHeaders("not a header\nBad Name: x", (message) => warnings.push(message)), {});
+	assert.equal(warnings.length, 2);
+	assert.equal(warnings.join("").includes(": x"), false);
+
+	const summary = describeHeaders({ "CF-Access-Client-Id": "abc", "X-Other": "s3cret" });
+	assert.match(summary, /does not end in \.access/);
+	assert.match(summary, /CF-Access-Client-Secret is missing/);
+	assert.equal(summary.includes("s3cret"), false);
+});
+
+test("a 403 report tells Cloudflare Access apart from the EmDash API", async () => {
+	const request = new Request("https://cms.example.com/_emdash/api/content/posts?limit=1", {
+		headers: { Authorization: "Bearer ec_pat_secret", "CF-Access-Client-Secret": "s3cret" },
+	});
+	const access = await describeResponse(
+		request,
+		new Response("<html><title>Forbidden</title>cloudflareaccess.com</html>", {
+			status: 403,
+			headers: { "cf-mitigated": "challenge", "content-type": "text/html", "set-cookie": "CF_Authorization=jwt" },
+		}),
+	);
+	assert.match(access, /HTTP 403/);
+	assert.match(access, /cf-mitigated: challenge/);
+	assert.match(access, /source: Cloudflare Access/);
+	assert.equal(/ec_pat_secret|s3cret|CF_Authorization|limit=1/.test(access), false);
+
+	const api = await describeResponse(
+		request,
+		new Response(JSON.stringify({ error: { code: "INSUFFICIENT_SCOPE", message: "no" } }), {
+			status: 403,
+			headers: { "content-type": "application/json" },
+		}),
+	);
+	assert.match(api, /source: EmDash API \(error code INSUFFICIENT_SCOPE\)/);
 });

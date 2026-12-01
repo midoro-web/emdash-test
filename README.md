@@ -81,8 +81,32 @@ localhost でトークンなしの開発バイパスを使う場合は、EmDash 
 Cloudflare Access のうしろにあるときは、EmDash CLI と同じ形式で追加ヘッダーを渡します。
 
 ```bash
-EMDASH_HEADERS="CF-Access-Client-Id: ....apps.cloudflareaccess.com
+EMDASH_HEADERS="CF-Access-Client-Id: xxxxxxxx.access
 CF-Access-Client-Secret: ..."
+```
+
+`CF-Access-Client-Id` はサービストークンの Client ID で、末尾が `.access` です。行の区切りは LF・CRLF のどちらでもよく、GitHub Secrets に1行で貼った場合の `\n`（バックスラッシュと n）も区切りとして読みます。前後の空白と値を囲む引用符は取り除きます。ビルドログには、読み取ったヘッダー名と値の文字数だけを出します（値そのものは出しません）。
+
+### Cloudflare Access で 403 になるとき
+
+API が 401・403 を返すかリダイレクトされると、ビルドはステータス、`cf-mitigated`・`cf-ray`・`server`・`content-type`・`location` などのレスポンスヘッダー、本文の先頭 400 文字、そして発生元の推定（`source:` 行）を出力します。
+
+- `source: Cloudflare Access ...`（`cf-mitigated` か `cf-access-domain` ヘッダーがある、本文が `aud`・`ray_id` を含む JSON、Access のエラーページ、`*.cloudflareaccess.com` へのリダイレクト）: リクエストは Worker に届いていません。下の Access 側の設定を確認します。
+- `source: EmDash API ...`（JSON の `error.code` がある）: Access は通過しています。`EMDASH_TOKEN` の有効期限とスコープ（`content:read`）を確認します。
+
+Access 側の確認手順（Cloudflare One → **Access → Applications** で Worker のホスト名のアプリを開く）:
+
+1. **Policies** に、Action が **Service Auth** のポリシーがあること。Action が **Allow** のポリシーはブラウザのログイン（IdP）用で、サービストークンだけのリクエストは通しません。
+2. その Service Auth ポリシーの Include に **Service Token** → `emdash-test-github-actions` を指定していること。`Emails: production@cyujo.com` の Allow ポリシーとは別に足します。
+3. ポリシーがそのアプリに割り当てられていること（再利用ポリシーを作っただけでは効きません）。
+4. サービストークンをローテーションしたら、GitHub Secrets の `EMDASH_HEADERS` の `CF-Access-Client-Secret` も新しい値に更新すること。Client ID はローテーションで変わりません。
+5. 手元で確かめるときは次を実行します。応答に `cf-access-domain` ヘッダーがあるか、本文が `"aud"` を含む JSON（`Unauthorized. You don't have permission ...`）なら Access で止まっています。`{"data": ...}` か `{"error": {"code": ...}}` なら Access は通過して EmDash が応答しています。
+
+```bash
+curl -sS -D - -o - \
+  -H "CF-Access-Client-Id: $CF_ID" -H "CF-Access-Client-Secret: $CF_SECRET" \
+  -H "Authorization: Bearer $EMDASH_TOKEN" \
+  "https://emdash-test.emdash-cyujo.workers.dev/_emdash/api/content/posts?limit=1" | head -c 1200
 ```
 
 ## Cloudflare へ CMS を出す
