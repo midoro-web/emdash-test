@@ -7,7 +7,7 @@ import test from "node:test";
 import { buildStatic } from "./build.mjs";
 import { publicUrl, renderPortableText, withBase } from "./html.mjs";
 import { describeHeaders, describeResponse, parseHeaders } from "./http.mjs";
-import { createUrlMapper, rewriteDocument } from "./xserver.mjs";
+import { addNoIndex, createUrlMapper, rewriteDocument } from "./xserver.mjs";
 
 test("portable text escapes text and drops unsafe links", () => {
 	const html = renderPortableText([
@@ -301,4 +301,10 @@ test("the Xserver pass moves site URLs under the base and localizes media", () =
 	assert.match(out, /<link>https:\/\/test-cyujo\.com\/emdash-test\/posts\/hello<\/link>/);
 	assert.deepEqual([...media], ["01ABC.jpg"]);
 	assert.equal(rewriteDocument(out, mapUrl, "https://test-cyujo.com"), out);
+});
+
+test("the Xserver pass adds noindex only where no robots tag exists", () => {
+	assert.match(addNoIndex("<html><head><title>x</title></head></html>"), /<head><meta name="robots" content="noindex, nofollow"><title>/);
+	const staged = '<html><head><meta name="robots" content="noindex, nofollow"></head></html>';
+	assert.equal(addNoIndex(staged), staged);
 });

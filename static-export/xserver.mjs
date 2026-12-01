@@ -143,6 +143,20 @@ async function pruneAssets(siteDir) {
 	console.log(`Kept ${keep.size} asset(s); removed ${removed} unused (${(bytes / 1024 / 1024).toFixed(1)} MB).`);
 }
 
+/** Add a robots noindex tag unless the page already has a robots tag. */
+export function addNoIndex(html) {
+	if (/<meta\s+name="robots"/i.test(html)) return html;
+	return html.replace(/<head(\s[^>]*)?>/i, (head) => `${head}<meta name="robots" content="noindex, nofollow">`);
+}
+
+/** X-Robots-Tag also covers rss.xml and media, which have no meta tag. */
+function renderHtaccess(base, noIndex) {
+	const robots = noIndex
+		? `<IfModule mod_headers.c>\nHeader set X-Robots-Tag "noindex, nofollow"\n</IfModule>\n`
+		: "";
+	return `AddDefaultCharset UTF-8\nDirectoryIndex index.html\nOptions -Indexes\nErrorDocument 404 ${base}/404.html\n${robots}`;
+}
+
 export async function finishXserver(env = process.env) {
 	const base = normalizeBase(text(env, "SITE_BASE", "/emdash-test"));
 	const siteUrl = text(env, "SITE_URL", "https://test-cyujo.com/emdash-test");
@@ -151,12 +165,17 @@ export async function finishXserver(env = process.env) {
 	const clientDir = path.resolve(text(env, "XSERVER_BUILD_DIR", "dist-xserver/client"));
 	const siteDir = base ? path.join(clientDir, ...base.split("/").filter(Boolean)) : clientDir;
 
+	// Search engines are kept out until SITE_ALLOW_INDEXING=1 is set at
+	// launch, whatever the CMS staging setting says.
+	const noIndex = !(env.SITE_ALLOW_INDEXING === "1" || env.SITE_ALLOW_INDEXING === "true");
+
 	const media = new Set();
 	const mapUrl = createUrlMapper({ base, siteOrigin, emdashUrl, media });
 	const files = (await walk(siteDir)).filter((file) => TEXT_FILES.test(file));
 	for (const file of files) {
 		const source = await readFile(file, "utf8");
-		const out = rewriteDocument(source, mapUrl, siteOrigin);
+		let out = rewriteDocument(source, mapUrl, siteOrigin);
+		if (noIndex && file.endsWith(".html")) out = addNoIndex(out);
 		if (out !== source) await writeFile(file, out);
 	}
 	await downloadMedia(media, path.join(siteDir, "media"), {
@@ -165,10 +184,7 @@ export async function finishXserver(env = process.env) {
 		headers: parseHeaders(env.EMDASH_HEADERS, () => {}),
 	});
 	await pruneAssets(siteDir);
-	await writeFile(
-		path.join(siteDir, ".htaccess"),
-		`AddDefaultCharset UTF-8\nDirectoryIndex index.html\nOptions -Indexes\nErrorDocument 404 ${base}/404.html\n`,
-	);
+	await writeFile(path.join(siteDir, ".htaccess"), renderHtaccess(base, noIndex));
 	console.log(`Rewrote ${files.length} page(s) under ${base || "/"} in ${siteDir}.`);
 	return { siteDir, pages: files.length, media: media.size };
 }
