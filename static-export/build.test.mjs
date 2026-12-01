@@ -212,3 +212,60 @@ test("a 403 report tells Cloudflare Access apart from the EmDash API", async () 
 	);
 	assert.match(api, /source: EmDash API \(error code INSUFFICIENT_SCOPE\)/);
 });
+
+test("pages, taxonomy terms, and the menu are written under SITE_BASE", async () => {
+	const root = await mkdtemp(path.join(tmpdir(), "emdash-terms-"));
+	const outDir = path.join(root, "out");
+	const contentFile = path.join(root, "content.json");
+	const terms = {
+		category: [{ id: "cat1", slug: "notes", label: "ノート" }],
+		tag: [{ id: "tag1", slug: "astro", label: "Astro" }],
+		posts: [{ id: "bad", slug: "clash", label: "上書き" }],
+	};
+	await writeFile(
+		contentFile,
+		JSON.stringify({
+			items: [
+				{ id: "p1", slug: "first", status: "published", publishedAt: "2026-11-01", terms, data: { title: "一つ目", content: "本文" } },
+				{ id: "p2", slug: "second", status: "published", publishedAt: "2026-11-02", terms: { tag: terms.tag }, data: { title: "二つ目", content: "本文" } },
+			],
+			pages: [{ id: "pg1", slug: "about", status: "published", data: { title: "このサイトについて", content: "紹介文" } }],
+			taxonomies: [{ name: "tag", label: "Tags" }],
+			menu: [
+				{ id: "m3", sortOrder: 2, type: "taxonomy", referenceId: "tag1", label: "Astro" },
+				{ id: "m1", sortOrder: 0, type: "custom", customUrl: "/", label: "ホーム" },
+				{ id: "m2", sortOrder: 1, type: "page", referenceCollection: "pages", referenceId: "pg1", label: "About" },
+				{ id: "m4", sortOrder: 3, type: "custom", customUrl: "javascript:alert(1)", label: "悪い" },
+				{ id: "m5", sortOrder: 4, type: "page", referenceId: "missing", label: "消えた" },
+			],
+		}),
+	);
+	try {
+		const result = await buildStatic({ STATIC_OUT_DIR: outDir, EMDASH_CONTENT_FILE: contentFile, SITE_BASE: "/emdash-test", SITE_URL: "https://example.com" });
+		assert.equal(result.pages, 1);
+		assert.equal(result.terms, 2);
+
+		const about = await readFile(path.join(outDir, "pages", "about", "index.html"), "utf8");
+		assert.match(about, /紹介文/);
+		const tag = await readFile(path.join(outDir, "tag", "astro", "index.html"), "utf8");
+		assert.match(tag, /一つ目[\s\S]*二つ目|二つ目[\s\S]*一つ目/);
+		assert.match(tag, /<p class="eyebrow">タグ<\/p>/);
+		const category = await readFile(path.join(outDir, "category", "notes", "index.html"), "utf8");
+		assert.match(category, /一つ目/);
+		assert.equal(category.includes("二つ目"), false);
+		await assert.rejects(() => readFile(path.join(outDir, "posts", "clash", "index.html"), "utf8"));
+
+		const post = await readFile(path.join(outDir, "posts", "first", "index.html"), "utf8");
+		assert.match(post, /href="\/emdash-test\/category\/notes\/"/);
+		assert.match(post, /href="\/emdash-test\/tag\/astro\/"/);
+		const nav = post.match(/<nav class="mast__nav"[\s\S]*?<\/nav>/)[0];
+		const hrefs = [...nav.matchAll(/href="([^"]+)"/g)].map((match) => match[1]);
+		assert.deepEqual(hrefs, ["/emdash-test/", "/emdash-test/pages/about/", "/emdash-test/tag/astro/"]);
+
+		const sitemap = await readFile(path.join(outDir, "sitemap.xml"), "utf8");
+		assert.match(sitemap, /https:\/\/example\.com\/emdash-test\/pages\/about\//);
+		assert.match(sitemap, /https:\/\/example\.com\/emdash-test\/category\/notes\//);
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});

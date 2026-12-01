@@ -427,11 +427,12 @@ export function pageDocument({
 	body,
 	sourceNote,
 	kind,
+	nav = [],
 }) {
 	const css = sitePath(base, "/assets/site.css");
 	const icon = sitePath(base, "/favicon.svg");
 	const home = sitePath(base, "/");
-	const posts = sitePath(base, "/posts/");
+	const links = nav.length ? nav : [{ label: "投稿", href: sitePath(base, "/posts/") }];
 	const meta = [
 		`<meta charset="utf-8">`,
 		`<meta name="viewport" content="width=device-width, initial-scale=1">`,
@@ -461,7 +462,7 @@ export function pageDocument({
       <div class="wrap mast__inner">
         <a class="brand" href="${escapeHtml(home)}">${escapeHtml(siteTitle)}</a>
         <nav class="mast__nav" aria-label="サイト">
-          <a href="${escapeHtml(posts)}">投稿</a>
+          ${links.map((link) => `<a href="${escapeHtml(link.href)}">${escapeHtml(link.label)}</a>`).join("\n          ")}
         </nav>
       </div>
     </header>

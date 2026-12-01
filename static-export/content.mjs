@@ -16,6 +16,37 @@ function asArray(value) {
 	throw new Error("Content file must be an array, or an object with items or posts.");
 }
 
+/** A content file may also carry pages, taxonomy labels, and menu items. */
+function fromFile(value) {
+	return {
+		items: asArray(value),
+		pages: Array.isArray(value?.pages) ? value.pages : [],
+		taxonomies: Array.isArray(value?.taxonomies) ? value.taxonomies : [],
+		menu: Array.isArray(value?.menu) ? value.menu : [],
+	};
+}
+
+function normalizeTerms(value) {
+	const result = {};
+	if (!value || typeof value !== "object") return result;
+	for (const [taxonomy, list] of Object.entries(value)) {
+		if (!safeSlug(taxonomy) || !Array.isArray(list)) continue;
+		const terms = [];
+		for (const term of list) {
+			const slug = safeSlug(term?.slug || "");
+			if (!slug) continue;
+			terms.push({
+				id: typeof term.id === "string" ? term.id : slug,
+				translationGroup: typeof term.translationGroup === "string" ? term.translationGroup : "",
+				slug,
+				label: field(term, "label") || slug,
+			});
+		}
+		if (terms.length) result[taxonomy] = terms;
+	}
+	return result;
+}
+
 function authorNames(item) {
 	const credits = [];
 	const lists = [item?.bylines, item?.data?.bylines];
@@ -46,6 +77,7 @@ export function normalizeItem(item) {
 	const imageValue = data.featured_image || data.featuredImage || data.image || null;
 	return {
 		id: typeof item?.id === "string" ? item.id : slug || title,
+		translationGroup: typeof item?.translationGroup === "string" ? item.translationGroup : "",
 		slug,
 		title,
 		excerpt: field(data, "excerpt", "summary", "description"),
@@ -58,6 +90,7 @@ export function normalizeItem(item) {
 		seoDescription: typeof item?.seo?.description === "string" ? item.seo.description : "",
 		noIndex: item?.seo?.noIndex === true,
 		status: item?.status || "published",
+		terms: normalizeTerms(item?.terms),
 	};
 }
 
@@ -101,8 +134,7 @@ function requireApi(env) {
  */
 export async function loadContent(env) {
 	if (env.EMDASH_CONTENT_FILE) {
-		const items = asArray(await readJson(env.EMDASH_CONTENT_FILE));
-		return { source: "file", items, site: {} };
+		return { source: "file", ...fromFile(await readJson(env.EMDASH_CONTENT_FILE)), site: {} };
 	}
 
 	const baseUrl = typeof env.EMDASH_URL === "string" ? env.EMDASH_URL.trim().replace(/\/$/, "") : "";
@@ -111,7 +143,7 @@ export async function loadContent(env) {
 			throw new Error("EMDASH_URL is required when EMDASH_REQUIRE_API=1. Refusing to publish the sample.");
 		}
 		console.log("EMDASH_URL is unset. Building the bundled sample posts.");
-		return { source: "sample", items: asArray(await readJson(samplePostsPath)), site: {} };
+		return { source: "sample", ...fromFile(await readJson(samplePostsPath)), site: {} };
 	}
 
 	const token = typeof env.EMDASH_TOKEN === "string" ? env.EMDASH_TOKEN.trim() : "";
@@ -125,7 +157,7 @@ export async function loadContent(env) {
 	} catch (error) {
 		if (env.EMDASH_SAMPLE_FALLBACK === "1" && !requireApi(env)) {
 			console.warn(`EmDash API failed (${error instanceof Error ? error.message : error}). Using the sample.`);
-			return { source: "sample", items: asArray(await readJson(samplePostsPath)), site: {} };
+			return { source: "sample", ...fromFile(await readJson(samplePostsPath)), site: {} };
 		}
 		throw error;
 	}
@@ -144,9 +176,62 @@ async function loadFromApi(env, baseUrl, token, localhost) {
 	});
 	const collection = (env.EMDASH_COLLECTION || "posts").trim() || "posts";
 	const items = await listPublished(client, collection);
+	const taxonomies = (await optional(() => client.taxonomies(), "Taxonomies")) || [];
+	const used = taxonomies.filter(
+		(taxonomy) => safeSlug(taxonomy?.name || "") && (!Array.isArray(taxonomy.collections) || taxonomy.collections.includes(collection)),
+	);
+	await attachTerms(client, collection, items, used);
+	const pagesCollection = (env.EMDASH_PAGES_COLLECTION ?? "pages").trim();
+	const pages = pagesCollection
+		? (await optional(() => listPublished(client, pagesCollection), `The ${pagesCollection} collection`)) || []
+		: [];
+	const menuName = (env.EMDASH_MENU ?? "primary").trim();
+	const menu = menuName ? (await optional(() => client.menu(menuName), `The ${menuName} menu`))?.items || [] : [];
 	const site = await readSite(client);
-	console.log(`Fetched ${items.length} published ${collection} from ${baseUrl}.`);
-	return { source: "api", items, site };
+	console.log(
+		`Fetched ${items.length} published ${collection}, ${pages.length} ${pagesCollection || "pages"}, ` +
+			`${used.length} taxonomies, and ${menu.length} menu items from ${baseUrl}.`,
+	);
+	return {
+		source: "api",
+		items,
+		pages,
+		taxonomies: used.map((taxonomy) => ({ name: taxonomy.name, label: taxonomy.label })),
+		menu,
+		site,
+	};
+}
+
+/**
+ * A missing collection, taxonomy, or menu is skipped. Any other failure
+ * stops the build, so a half-read site never replaces the published one.
+ */
+async function optional(load, what) {
+	try {
+		return await load();
+	} catch (error) {
+		if (error?.status !== 404) throw error;
+		console.warn(`${what} was not found. Skipped.`);
+		return null;
+	}
+}
+
+/** Read each entry's terms. Six requests run at a time. */
+async function attachTerms(client, collection, items, taxonomies) {
+	if (!taxonomies.length) return;
+	const jobs = items.flatMap((item) =>
+		typeof item?.id === "string" ? taxonomies.map((taxonomy) => ({ item, name: taxonomy.name })) : [],
+	);
+	let next = 0;
+	const worker = async () => {
+		while (next < jobs.length) {
+			const { item, name } = jobs[next++];
+			const path = `/content/${encodeURIComponent(collection)}/${encodeURIComponent(item.id)}/terms/${encodeURIComponent(name)}`;
+			const data = await client.request("GET", path);
+			item.terms = { ...item.terms, [name]: Array.isArray(data?.terms) ? data.terms : [] };
+		}
+	};
+	await Promise.all(Array.from({ length: Math.min(6, jobs.length) }, worker));
 }
 
 async function listPublished(client, collection) {

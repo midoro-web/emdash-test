@@ -61,7 +61,7 @@ npm run dev
 npm run build:static
 ```
 
-出力は `dist-static/` です。一覧、`posts/<slug>/index.html`、CSS、サンプルの表紙画像、`.htaccess` が入ります。確認用の簡易サーバー例:
+出力は `dist-static/` です。一覧、`posts/<slug>/index.html`、CSS、サンプルの表紙画像、`.htaccess` が入ります。API から書き出すときは、固定ページ（`pages/<slug>/`）、公開記事が使っているカテゴリとタグの一覧（`category/<slug>/`・`tag/<slug>/`）も作ります。ヘッダーのナビゲーションは EmDash の `primary` メニューです（カスタム URL、記事、固定ページ、分類へのリンクに対応。書き出していないページを指す項目は出しません）。どれも `content:read` で読めます。確認用の簡易サーバー例:
 
 ```bash
 python3 -m http.server 4173 --directory dist-static
@@ -210,6 +210,8 @@ npx emdash migrate --take-over-lock <id> --wrangler-config wrangler.jsonc
 | `XSERVER_PORT` | SSH ポート | `10022` |
 | `XSERVER_RSYNC_EXCLUDES` | 消さないファイル名。カンマ区切り | なし |
 | `EMDASH_COLLECTION` | 書き出すコレクション | `posts` |
+| `EMDASH_PAGES_COLLECTION` | 固定ページのコレクション。空にすると書き出さない | `pages` |
+| `EMDASH_MENU` | ヘッダーに使うメニュー名。空にすると「投稿」へのリンクだけ | `primary` |
 | `EMDASH_HEADERS` | 追加リクエストヘッダー。改行区切りの `名前: 値` | なし |
 | `SITE_TITLE` | 静的サイトのタイトル | API のサイト名、それも無ければ「ノート」 |
 | `SITE_DESCRIPTION` | 説明文 | API のタグライン |
