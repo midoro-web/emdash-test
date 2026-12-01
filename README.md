@@ -315,7 +315,9 @@ Xserver は静的ファイルのまま、送信の受け取りだけをフォー
 | The contact form is not available yet | ビルド時に `CONTACT_ENDPOINT` か `TURNSTILE_SITE_KEY` が無い |
 | Your message could not be sent（ブラウザのコンソールに CORS エラー） | `ALLOWED_ORIGINS` が公開サイトの Origin と一致していない |
 | The bot check did not pass | Turnstile のシークレットキーの誤り、またはウィジェットのホスト名と `TURNSTILE_HOSTNAMES` の不一致 |
-| ログに `Contact form is not configured` | Worker の秘密値が足りない |
+| ログに `Contact form is not configured: ... is missing` | Worker の秘密値が足りない |
+| ログに `CONTACT_TO must be ...` / `CONTACT_FROM must be ...` | 秘密値の書式の誤り（引用符、全角の `＠`、コピーで混ざった文字など）。`wrangler secret put` で値だけを入力し直す |
+| ログに `Resend returned HTTP 422: Invalid \`to\` field` | 同上（書式チェックより前の版で起きたもの） |
 | ログに `Resend returned HTTP 403` など | API キーの誤り、送信元ドメインが未認証、`CONTACT_FROM` のドメインが認証済みのものと違う |
 
 ## 静的サイトの形

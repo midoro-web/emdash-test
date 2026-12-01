@@ -156,3 +156,35 @@ test("a missing secret or a Resend error is reported, not hidden", async () => {
 		console.error = originalError;
 	}
 });
+
+test("malformed addresses in the secrets are named in the log before Resend sees them", async () => {
+	const logged = [];
+	const originalError = console.error;
+	console.error = (message) => logged.push(message);
+	try {
+		for (const overrides of [
+			{ CONTACT_TO: '"owner@example.com"' },
+			{ CONTACT_TO: "owner＠example.com" },
+			{ CONTACT_FROM: "Blog noreply@example.com" },
+		]) {
+			const fake = fakeFetch();
+			const response = await handleRequest(submission(), env(overrides), fake.fetchImpl);
+			assert.equal(response.status, 503);
+			assert.equal(fake.calls.length, 0);
+		}
+	} finally {
+		console.error = originalError;
+	}
+	assert.match(logged[0], /CONTACT_TO must be/);
+	assert.match(logged[1], /CONTACT_TO must be/);
+	assert.match(logged[2], /CONTACT_FROM must be/);
+	assert.equal(logged.join("").includes("owner"), false);
+
+	const fake = fakeFetch();
+	const ok = await handleRequest(
+		submission(),
+		env({ CONTACT_FROM: "My Blog お問い合わせ <emdash-test-send@test-cyujo.com>", CONTACT_TO: "a@example.com,b@example.com" }),
+		fake.fetchImpl,
+	);
+	assert.equal(ok.status, 200);
+});
