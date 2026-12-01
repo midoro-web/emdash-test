@@ -34,6 +34,9 @@ export default defineConfig({
 		// Read by the theme to leave out comments and live search.
 		define: { "import.meta.env.STATIC_EXPORT": "true" },
 	},
-	adapter: cloudflare({ configPath: "wrangler.static.jsonc" }),
+	// Media lives behind Cloudflare Access, so the build cannot fetch it to
+	// optimize. Images keep their original URLs and static-export/xserver.mjs
+	// downloads them.
+	adapter: cloudflare({ configPath: "wrangler.static.jsonc", imageService: "passthrough" }),
 	integrations: [...base.integrations, prerenderSitePages],
 });
