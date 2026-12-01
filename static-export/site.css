@@ -186,6 +186,24 @@ a:hover { text-decoration-thickness: 2px; }
 .colophon p { margin: 0.2rem 0; }
 .note { max-width: 40rem; }
 
+.mast__nav { display: flex; flex-wrap: wrap; gap: 0.4rem 1rem; }
+
+.terms { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.9rem 0 0; }
+.term {
+	display: inline-flex;
+	gap: 0.4rem;
+	align-items: baseline;
+	padding: 0.15rem 0.6rem;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	background: var(--bg-raised);
+	color: var(--ink);
+	font-size: 0.85rem;
+	text-decoration: none;
+}
+.term:hover { border-color: var(--accent); color: var(--accent); }
+.term__kind { color: var(--muted); font-family: var(--mono); font-size: 0.72rem; }
+
 @media (max-width: 640px) {
 	body { background: var(--bg); }
 	.wrap { width: min(42rem, calc(100% - 2rem)); }

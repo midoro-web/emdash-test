@@ -11,6 +11,7 @@ import {
 	readingMinutes,
 	renderPortableText,
 	resolvedImage,
+	safeHref,
 	sitePath,
 	withBase,
 } from "./html.mjs";
@@ -18,6 +19,11 @@ import { parseHeaders } from "./http.mjs";
 import { localizeMedia } from "./media.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
+
+// Top-level directories the export already writes. A taxonomy with one of
+// these names would overwrite them, so it gets no pages.
+const RESERVED = new Set(["assets", "pages", "posts"]);
+const TAXONOMY_LABELS = { category: "カテゴリ", tag: "タグ" };
 
 function iso(value) {
 	if (!value) return "";
@@ -38,6 +44,8 @@ export async function buildStatic(env = process.env) {
 
 	const loaded = await loadContent(env);
 	const posts = preparePosts(loaded.items);
+	const pages = preparePosts(loaded.pages || []);
+	const taxonomies = groupTerms(posts, loaded.taxonomies || []);
 	const base = text(env, "SITE_BASE").replace(/\/$/, "");
 	const lang = text(env, "SITE_LANG", "ja");
 	const timeZone = text(env, "SITE_TIMEZONE", loaded.site.timezone || "Asia/Tokyo");
@@ -52,7 +60,7 @@ export async function buildStatic(env = process.env) {
 	await rm(outDir, { recursive: true, force: true });
 	await mkdir(outDir, { recursive: true });
 
-	const resolveUrl = await localizeMedia(posts, {
+	const resolveUrl = await localizeMedia([...posts, ...pages], {
 		outDir,
 		sampleDir,
 		base,
@@ -64,7 +72,8 @@ export async function buildStatic(env = process.env) {
 	await writeFile(path.join(outDir, "assets", "site.css"), await readFile(path.join(here, "site.css")));
 	await writeFile(path.join(outDir, "favicon.svg"), await readFile(path.join(here, "favicon.svg")));
 
-	const context = { lang, base, siteTitle, siteUrl, timeZone, sourceNote, resolveUrl, posts, tagline };
+	const context = { lang, base, siteTitle, siteUrl, timeZone, sourceNote, resolveUrl, posts, pages, taxonomies, tagline };
+	context.nav = menuLinks(loaded.menu, context);
 	await writeFile(path.join(outDir, "index.html"), renderHome(context));
 	await mkdir(path.join(outDir, "posts"), { recursive: true });
 	await writeFile(path.join(outDir, "posts", "index.html"), renderArchive(context));
@@ -72,6 +81,18 @@ export async function buildStatic(env = process.env) {
 		const dir = path.join(outDir, "posts", post.slug);
 		await mkdir(dir, { recursive: true });
 		await writeFile(path.join(dir, "index.html"), renderPost(post, context));
+	}
+	for (const page of pages) {
+		const dir = path.join(outDir, "pages", page.slug);
+		await mkdir(dir, { recursive: true });
+		await writeFile(path.join(dir, "index.html"), renderPage(page, context));
+	}
+	for (const taxonomy of taxonomies) {
+		for (const term of taxonomy.terms) {
+			const dir = path.join(outDir, taxonomy.name, term.slug);
+			await mkdir(dir, { recursive: true });
+			await writeFile(path.join(dir, "index.html"), renderTerm(taxonomy, term, context));
+		}
 	}
 	await writeFile(path.join(outDir, "404.html"), renderNotFound(context));
 	await writeFile(path.join(outDir, ".htaccess"), renderHtaccess(base));
@@ -81,8 +102,91 @@ export async function buildStatic(env = process.env) {
 		await writeFile(path.join(outDir, "rss.xml"), renderRss(posts, context));
 	}
 
-	console.log(`Wrote ${posts.length} post(s) to ${outDir} (${loaded.source}).`);
-	return { outDir, count: posts.length, source: loaded.source };
+	const termCount = taxonomies.reduce((sum, taxonomy) => sum + taxonomy.terms.length, 0);
+	console.log(
+		`Wrote ${posts.length} post(s), ${pages.length} page(s), and ${termCount} term page(s) to ${outDir} (${loaded.source}).`,
+	);
+	return { outDir, count: posts.length, pages: pages.length, terms: termCount, source: loaded.source };
+}
+
+/** Collect the terms that published posts use, each with its posts. */
+function groupTerms(posts, definitions) {
+	const labels = new Map(definitions.map((taxonomy) => [taxonomy.name, taxonomy.label]));
+	const groups = new Map();
+	for (const post of posts) {
+		for (const [name, terms] of Object.entries(post.terms)) {
+			if (RESERVED.has(name) || !/^[a-z0-9_-]+$/i.test(name)) continue;
+			if (!groups.has(name)) groups.set(name, new Map());
+			const group = groups.get(name);
+			for (const term of terms) {
+				if (!group.has(term.slug)) group.set(term.slug, { ...term, posts: [] });
+				group.get(term.slug).posts.push(post);
+			}
+		}
+	}
+	return [...groups].map(([name, terms]) => ({
+		name,
+		label: TAXONOMY_LABELS[name] || labels.get(name) || name,
+		terms: [...terms.values()].sort((a, b) => a.label.localeCompare(b.label, "ja")),
+	}));
+}
+
+function postPath(context, post) {
+	return sitePath(context.base, `/posts/${encodeURIComponent(post.slug)}/`);
+}
+
+function pagePath(context, page) {
+	return sitePath(context.base, `/pages/${encodeURIComponent(page.slug)}/`);
+}
+
+function termPath(context, taxonomy, term) {
+	return sitePath(context.base, `/${encodeURIComponent(taxonomy)}/${encodeURIComponent(term.slug)}/`);
+}
+
+/**
+ * Resolve the EmDash menu into header links. Custom URLs, posts, pages,
+ * and taxonomy terms are supported. An item that does not point at a page
+ * in this export is left out, and with no menu the header links to the
+ * post list.
+ */
+function menuLinks(items, context) {
+	const top = (Array.isArray(items) ? items : [])
+		.filter((item) => item && !item.parentId)
+		.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
+	const links = [];
+	for (const item of top) {
+		const label = typeof item.label === "string" ? item.label.trim() : "";
+		const href = menuHref(item, context);
+		if (label && href) links.push({ label, href });
+	}
+	return links;
+}
+
+function menuHref(item, context) {
+	// A content reference holds the entry's id or its translation group.
+	const matches = (entry) => entry.id === item.referenceId || (entry.translationGroup && entry.translationGroup === item.referenceId);
+	if (item.type === "custom" || (!item.referenceId && item.customUrl)) return customHref(item.customUrl, context.base);
+	if (item.type === "taxonomy") {
+		for (const taxonomy of context.taxonomies) {
+			const term = taxonomy.terms.find(matches);
+			if (term) return termPath(context, taxonomy.name, term);
+		}
+		return "";
+	}
+	const post = context.posts.find(matches);
+	if (post) return postPath(context, post);
+	const page = context.pages.find(matches);
+	return page ? pagePath(context, page) : "";
+}
+
+/** A root-relative URL gets the subdirectory, and a directory gets a trailing slash. */
+function customHref(url, base) {
+	const href = safeHref(url || "");
+	if (href === "#") return "";
+	if (!href.startsWith("/")) return href;
+	const [, pathname, suffix] = href.match(/^([^?#]*)(.*)$/);
+	const directory = pathname.endsWith("/") || path.posix.extname(pathname) ? pathname : `${pathname}/`;
+	return withBase(base, `${directory}${suffix}`);
 }
 
 function renderHome(context) {
@@ -149,6 +253,7 @@ function renderPost(post, context) {
             ${authors ? `<span>${escapeHtml(authors)}</span>` : ""}
             <span>${minutes} 分</span>
           </p>
+          ${termLinks(post, context)}
         </header>
         ${
 					image
@@ -167,6 +272,55 @@ function renderPost(post, context) {
 		image: publicUrl(context.siteUrl, image?.src || ""),
 		robots,
 		kind: "post",
+		body,
+	});
+}
+
+function termLinks(post, context) {
+	const links = context.taxonomies.flatMap((taxonomy) =>
+		(post.terms[taxonomy.name] || []).map(
+			(term) =>
+				`<a class="term" href="${escapeHtml(termPath(context, taxonomy.name, term))}"><span class="term__kind">${escapeHtml(taxonomy.label)}</span>${escapeHtml(term.label)}</a>`,
+		),
+	);
+	return links.length ? `<p class="terms">${links.join("")}</p>` : "";
+}
+
+function renderPage(page, context) {
+	const bodyHtml = renderPortableText(page.content, context.resolveUrl, (href) => withBase(context.base, href));
+	const body = `
+      <article class="wrap post">
+        <header class="post__header">
+          <h1>${escapeHtml(page.title)}</h1>
+        </header>
+        <div class="prose">${bodyHtml}</div>
+      </article>`;
+	return pageDocument({
+		...shell(context),
+		title: `${page.seoTitle || page.title} | ${context.siteTitle}`,
+		description: page.seoDescription || excerptOf(page),
+		canonical: publicUrl(context.siteUrl, pagePath(context, page)),
+		robots: context.sourceNote || page.noIndex ? "noindex" : "",
+		body,
+	});
+}
+
+function renderTerm(taxonomy, term, context) {
+	const body = `
+      <section class="wrap intro">
+        <p class="eyebrow">${escapeHtml(taxonomy.label)}</p>
+        <h1>${escapeHtml(term.label)}</h1>
+        <p class="lede">${term.posts.length} 件</p>
+      </section>
+      <section class="wrap">
+        ${term.posts.map((post) => postCard(post, context)).join("\n")}
+      </section>`;
+	return pageDocument({
+		...shell(context),
+		title: `${taxonomy.label}: ${term.label} | ${context.siteTitle}`,
+		description: `${taxonomy.label}「${term.label}」の投稿`,
+		canonical: publicUrl(context.siteUrl, termPath(context, taxonomy.name, term)),
+		robots: context.sourceNote ? "noindex" : "",
 		body,
 	});
 }
@@ -203,6 +357,7 @@ function shell(context) {
 		base: context.base,
 		siteTitle: context.siteTitle,
 		sourceNote: context.sourceNote,
+		nav: context.nav,
 	};
 }
 
@@ -216,7 +371,13 @@ ErrorDocument 404 ${missing}
 }
 
 function renderSitemap(posts, context) {
-	const urls = [sitePath(context.base, "/"), sitePath(context.base, "/posts/"), ...posts.map((post) => sitePath(context.base, `/posts/${encodeURIComponent(post.slug)}/`))];
+	const urls = [
+		sitePath(context.base, "/"),
+		sitePath(context.base, "/posts/"),
+		...posts.map((post) => postPath(context, post)),
+		...context.pages.map((page) => pagePath(context, page)),
+		...context.taxonomies.flatMap((taxonomy) => taxonomy.terms.map((term) => termPath(context, taxonomy.name, term))),
+	];
 	const body = urls
 		.map((pathname) => {
 			const loc = publicUrl(context.siteUrl, pathname);
