@@ -14,6 +14,10 @@
 	"name": "emdash-test-contact",
 	"main": "./src/index.js",
 	"compatibility_date": "2026-02-24",
+	// The form posts to https://<name>.<subdomain>.workers.dev. No per-version
+	// preview URLs: they would be extra public entry points.
+	"workers_dev": true,
+	"preview_urls": false,
 	"vars": {
 		// Pages allowed to post here (scheme and host, comma-separated).
 		"ALLOWED_ORIGINS": "https://test-cyujo.com",
