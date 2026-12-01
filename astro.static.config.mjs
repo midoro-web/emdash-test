@@ -1,0 +1,39 @@
+// Static build for Xserver. It renders the same Astro theme as the Worker,
+// but every page under src/pages is prerendered at build time from the live
+// EmDash database, under SITE_BASE (default /emdash-test). Only
+// dist-xserver/client is published; the server bundle is discarded.
+//
+//   npm run build:xserver
+import cloudflare from "@astrojs/cloudflare";
+import { defineConfig } from "astro/config";
+
+import base from "./astro.config.mjs";
+
+const siteBase = process.env.SITE_BASE || "/emdash-test";
+const siteUrl = process.env.SITE_URL || "https://test-cyujo.com/emdash-test";
+
+/** Prerender the theme's own pages; EmDash's injected admin and API routes stay on demand. */
+const prerenderSitePages = {
+	name: "prerender-site-pages",
+	hooks: {
+		"astro:route:setup": ({ route }) => {
+			if (route.component.replaceAll("\\", "/").startsWith("src/pages/")) route.prerender = true;
+		},
+	},
+};
+
+export default defineConfig({
+	...base,
+	site: new URL(siteUrl).origin,
+	base: siteBase,
+	trailingSlash: "ignore",
+	build: { format: "directory" },
+	outDir: "dist-xserver",
+	vite: {
+		...base.vite,
+		// Read by the theme to leave out comments and live search.
+		define: { "import.meta.env.STATIC_EXPORT": "true" },
+	},
+	adapter: cloudflare({ configPath: "wrangler.static.jsonc" }),
+	integrations: [...base.integrations, prerenderSitePages],
+});

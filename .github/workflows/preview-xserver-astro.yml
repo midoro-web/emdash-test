@@ -1,0 +1,106 @@
+# Proof of concept: build the Astro theme as static HTML and publish it to
+# Xserver next to the current site, at <SITE_BASE>-astro (for example
+# /emdash-test-astro), so the two can be compared. The live site that
+# publish-xserver.yml deploys is not touched.
+#
+# The build prerenders every page in workerd and reads the live D1 database
+# and R2 bucket through remote bindings (wrangler.static.jsonc). It needs
+# CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID in addition to the secrets
+# publish-xserver.yml already uses.
+name: Preview Astro build on Xserver
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: xserver-static-deploy
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Choose the preview path
+        env:
+          SITE_BASE: ${{ secrets.SITE_BASE }}
+          SITE_URL: ${{ secrets.SITE_URL }}
+        run: |
+          set -euo pipefail
+          base="${SITE_BASE:-/emdash-test}"
+          base="/${base#/}"
+          base="${base%/}"
+          url="${SITE_URL:-https://test-cyujo.com${base}}"
+          echo "PREVIEW_BASE=${base}-astro" >> "$GITHUB_ENV"
+          echo "PREVIEW_URL=${url%/}-astro" >> "$GITHUB_ENV"
+
+      - name: Build static HTML with Astro
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          EMDASH_URL: ${{ secrets.EMDASH_URL }}
+          EMDASH_TOKEN: ${{ secrets.EMDASH_TOKEN }}
+          EMDASH_HEADERS: ${{ secrets.EMDASH_HEADERS }}
+        run: |
+          set -euo pipefail
+          : "${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN is required for the remote D1 and R2 bindings}"
+          SITE_BASE="$PREVIEW_BASE" SITE_URL="$PREVIEW_URL" npm run build:xserver
+
+      - name: Publish to Xserver
+        env:
+          XSERVER_HOST: ${{ secrets.XSERVER_HOST }}
+          XSERVER_USER: ${{ secrets.XSERVER_USER }}
+          XSERVER_PORT: ${{ secrets.XSERVER_PORT }}
+          XSERVER_SSH_KEY: ${{ secrets.XSERVER_SSH_KEY }}
+          XSERVER_DEPLOY_PATH: ${{ secrets.XSERVER_DEPLOY_PATH }}
+        run: |
+          set -euo pipefail
+          : "${XSERVER_HOST:?XSERVER_HOST is required}"
+          : "${XSERVER_USER:?XSERVER_USER is required}"
+          : "${XSERVER_SSH_KEY:?XSERVER_SSH_KEY is required}"
+          : "${XSERVER_DEPLOY_PATH:?XSERVER_DEPLOY_PATH is required}"
+          PORT="${XSERVER_PORT:-10022}"
+
+          if [[ ! "$XSERVER_HOST" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "XSERVER_HOST contains unexpected characters" >&2
+            exit 1
+          fi
+          if [[ ! "$XSERVER_USER" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "XSERVER_USER contains unexpected characters" >&2
+            exit 1
+          fi
+          if [[ ! "$PORT" =~ ^[0-9]+$ ]]; then
+            echo "XSERVER_PORT must be a number" >&2
+            exit 1
+          fi
+
+          install -d -m 700 "$HOME/.ssh"
+          printf '%b\n' "$XSERVER_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/xserver_key"
+          chmod 600 "$HOME/.ssh/xserver_key"
+          ssh-keygen -y -f "$HOME/.ssh/xserver_key" >/dev/null
+          ssh-keyscan -p "$PORT" -T 20 "$XSERVER_HOST" >> "$HOME/.ssh/known_hosts"
+
+          # The build writes the site under dist-xserver/client<PREVIEW_BASE>.
+          SOURCE="dist-xserver/client${PREVIEW_BASE}/"
+          TARGET="${XSERVER_DEPLOY_PATH%/}-astro/"
+          test -f "${SOURCE}index.html"
+          rsync -az --delete --human-readable --chmod=D755,F644 \
+            -e "ssh -p ${PORT} -i ${HOME}/.ssh/xserver_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
+            "$SOURCE" \
+            "${XSERVER_USER}@${XSERVER_HOST}:${TARGET}"
+          echo "Published the preview to ${PREVIEW_URL}/"

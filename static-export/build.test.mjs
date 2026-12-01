@@ -7,6 +7,7 @@ import test from "node:test";
 import { buildStatic } from "./build.mjs";
 import { publicUrl, renderPortableText, withBase } from "./html.mjs";
 import { describeHeaders, describeResponse, parseHeaders } from "./http.mjs";
+import { createUrlMapper, rewriteDocument } from "./xserver.mjs";
 
 test("portable text escapes text and drops unsafe links", () => {
 	const html = renderPortableText([
@@ -268,4 +269,36 @@ test("pages, taxonomy terms, and the menu are written under SITE_BASE", async ()
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
+});
+
+test("the Xserver pass moves site URLs under the base and localizes media", () => {
+	const media = new Set();
+	const mapUrl = createUrlMapper({
+		base: "/emdash-test",
+		siteOrigin: "https://test-cyujo.com",
+		emdashUrl: "https://cms.example.workers.dev",
+		media,
+	});
+	const html = [
+		'<a href="/posts">p</a>',
+		'<a href="/emdash-test/tag/x">t</a>',
+		'<img src="/_emdash/api/media/file/01ABC.jpg" srcset="/_emdash/api/media/file/01ABC.jpg 1x, /a.png 2x">',
+		'<meta property="og:image" content="https://test-cyujo.com/_emdash/api/media/file/01ABC.jpg">',
+		'<a href="/_emdash/admin">admin</a>',
+		'<a href="//cdn.example.com/x">cdn</a><a href="https://other.example/x">o</a>',
+		"<link>https://test-cyujo.com/posts/hello</link>",
+	].join("");
+	const out = rewriteDocument(html, mapUrl, "https://test-cyujo.com");
+	assert.match(out, /href="\/emdash-test\/posts"/);
+	assert.match(out, /href="\/emdash-test\/tag\/x"/);
+	assert.equal(out.includes("/emdash-test/emdash-test"), false);
+	assert.match(out, /src="\/emdash-test\/media\/01ABC\.jpg"/);
+	assert.match(out, /srcset="\/emdash-test\/media\/01ABC\.jpg 1x, \/emdash-test\/a\.png 2x"/);
+	assert.match(out, /content="https:\/\/test-cyujo\.com\/emdash-test\/media\/01ABC\.jpg"/);
+	assert.match(out, /href="https:\/\/cms\.example\.workers\.dev\/_emdash\/admin"/);
+	assert.match(out, /href="\/\/cdn\.example\.com\/x"/);
+	assert.match(out, /href="https:\/\/other\.example\/x"/);
+	assert.match(out, /<link>https:\/\/test-cyujo\.com\/emdash-test\/posts\/hello<\/link>/);
+	assert.deepEqual([...media], ["01ABC.jpg"]);
+	assert.equal(rewriteDocument(out, mapUrl, "https://test-cyujo.com"), out);
 });

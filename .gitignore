@@ -1,6 +1,7 @@
 node_modules
 dist
 dist-static
+dist-xserver
 .astro
 .emdash/migrations.json
 uploads

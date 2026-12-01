@@ -1,0 +1,32 @@
+{
+	// Used only by astro.static.config.mjs. The static build prerenders the
+	// site in workerd and reads the live D1 database and R2 bucket through
+	// remote bindings, so it needs a Cloudflare API token at build time.
+	// The deployed Worker keeps using wrangler.jsonc.
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "emdash-test",
+	"main": "./src/worker.ts",
+	"compatibility_date": "2026-02-24",
+	"compatibility_flags": ["nodejs_compat"],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "emdash-test",
+			"database_id": "a228d2fd-f634-475b-88ec-3001cb381203",
+			"remote": true,
+		},
+	],
+	"r2_buckets": [
+		{
+			"binding": "MEDIA",
+			"bucket_name": "emdash-test-media",
+			"remote": true,
+		},
+	],
+	"durable_objects": {
+		"bindings": [{ "name": "EMDASH_ROOMS", "class_name": "EmDashRoom" }],
+	},
+	"exports": {
+		"EmDashRoom": { "type": "durable-object", "storage": "sqlite" },
+	},
+}

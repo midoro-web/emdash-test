@@ -1,0 +1,181 @@
+// Finish the Astro static build (astro.static.config.mjs) for Xserver.
+//
+// The theme writes root-relative links ("/posts", menu URLs from the CMS)
+// and absolute URLs on the site origin (RSS, Open Graph). This rewrites
+// them under SITE_BASE, downloads media from the Worker (behind Cloudflare
+// Access) into media/, drops the admin bundles no public page loads, and
+// writes the Apache files. The result is dist-xserver/client/<base>.
+//
+//   npm run build:xserver
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import path from "node:path";
+import { pathToFileURL } from "node:url";
+
+import { normalizeBase } from "./html.mjs";
+import { describeResponse, parseHeaders } from "./http.mjs";
+
+const TEXT_FILES = /\.(html|xml)$/;
+const MEDIA_PREFIX = "/_emdash/api/media/file/";
+const MAX_MEDIA_BYTES = 25 * 1024 * 1024;
+
+function text(env, name, fallback = "") {
+	const value = env[name];
+	return typeof value === "string" && value.trim() ? value.trim() : fallback;
+}
+
+async function walk(dir) {
+	const files = [];
+	for (const entry of await readdir(dir, { withFileTypes: true })) {
+		const full = path.join(dir, entry.name);
+		if (entry.isDirectory()) files.push(...(await walk(full)));
+		else files.push(full);
+	}
+	return files;
+}
+
+/**
+ * Map one URL found in a page. Root-relative paths and absolute URLs on
+ * the site origin move under the base. Media paths point at the local
+ * copy, other EmDash paths (the admin) at the Worker. Anything already
+ * under the base, protocol-relative, or on another origin is unchanged.
+ */
+export function createUrlMapper({ base, siteOrigin, emdashUrl, media }) {
+	const mapPath = (pathname) => {
+		if (pathname === base || pathname.startsWith(`${base}/`)) return pathname;
+		if (pathname.startsWith(MEDIA_PREFIX)) {
+			const key = decodeURIComponent(pathname.slice(MEDIA_PREFIX.length).split(/[?#]/)[0]);
+			if (/^[\w.-]+$/.test(key) && !key.startsWith(".")) {
+				media.add(key);
+				return `${base}/media/${key}`;
+			}
+		}
+		if (pathname.startsWith("/_emdash/")) return emdashUrl ? `${emdashUrl}${pathname}` : pathname;
+		return `${base}${pathname}`;
+	};
+	return (value) => {
+		if (value.startsWith("/") && !value.startsWith("//")) return mapPath(value);
+		if (siteOrigin && value.startsWith(`${siteOrigin}/`)) {
+			const mapped = mapPath(value.slice(siteOrigin.length));
+			return mapped.startsWith("http") ? mapped : `${siteOrigin}${mapped}`;
+		}
+		return value;
+	};
+}
+
+export function rewriteDocument(source, mapUrl, siteOrigin) {
+	let out = source.replace(
+		/(\s(?:href|src|action|poster|data-endpoint|content))="([^"]*)"/g,
+		(_, attr, value) => `${attr}="${mapUrl(value)}"`,
+	);
+	out = out.replace(/(\ssrcset)="([^"]*)"/g, (_, attr, value) => {
+		const parts = value.split(",").map((part) => {
+			const [url, ...rest] = part.trim().split(/\s+/);
+			return [mapUrl(url), ...rest].join(" ");
+		});
+		return `${attr}="${parts.join(", ")}"`;
+	});
+	if (siteOrigin) {
+		// RSS links, JSON-LD, and other absolute URLs outside attributes.
+		const escaped = siteOrigin.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		out = out.replace(new RegExp(`${escaped}/[^\\s"'<>)]*`, "g"), (url) => mapUrl(url));
+	}
+	return out;
+}
+
+async function downloadMedia(keys, mediaDir, { emdashUrl, token, headers }) {
+	if (!keys.size) return;
+	if (!emdashUrl) {
+		console.warn(`${keys.size} media file(s) are referenced but EMDASH_URL is unset. They will be missing.`);
+		return;
+	}
+	await mkdir(mediaDir, { recursive: true });
+	for (const key of keys) {
+		const request = new Request(`${emdashUrl}${MEDIA_PREFIX}${encodeURIComponent(key)}`, {
+			headers: { ...headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+		});
+		const response = await fetch(request);
+		if (!response.ok) {
+			console.warn(await describeResponse(request, response));
+			throw new Error(`Media ${key} returned HTTP ${response.status}.`);
+		}
+		const bytes = Buffer.from(await response.arrayBuffer());
+		if (bytes.length > MAX_MEDIA_BYTES) throw new Error(`Media ${key} is larger than ${MAX_MEDIA_BYTES} bytes.`);
+		await writeFile(path.join(mediaDir, key), bytes);
+	}
+	console.log(`Downloaded ${keys.size} media file(s).`);
+}
+
+/** Keep only the _astro files that pages, or files they load, reference. */
+async function pruneAssets(siteDir) {
+	const astroDir = path.join(siteDir, "_astro");
+	const all = (await walk(astroDir)).map((file) => path.relative(astroDir, file).replaceAll("\\", "/"));
+	const known = new Set(all);
+	const keep = new Set();
+	const queue = [];
+	const scan = (source, fromDir) => {
+		for (const match of source.matchAll(/(?:_astro\/|\.\/|\.\.\/)([\w./-]+\.\w{2,5})/g)) {
+			const raw = match[0];
+			let rel;
+			if (raw.startsWith("_astro/")) rel = match[1];
+			else rel = path.posix.normalize(path.posix.join(fromDir, raw));
+			if (known.has(rel) && !keep.has(rel)) {
+				keep.add(rel);
+				queue.push(rel);
+			}
+		}
+	};
+	for (const file of await walk(siteDir)) {
+		if (TEXT_FILES.test(file)) scan(await readFile(file, "utf8"), "");
+	}
+	while (queue.length) {
+		const rel = queue.pop();
+		if (/\.(js|css|mjs)$/.test(rel)) scan(await readFile(path.join(astroDir, rel), "utf8"), path.posix.dirname(rel));
+	}
+	let removed = 0;
+	let bytes = 0;
+	for (const rel of all) {
+		if (keep.has(rel)) continue;
+		const full = path.join(astroDir, rel);
+		bytes += (await stat(full)).size;
+		await rm(full);
+		removed += 1;
+	}
+	console.log(`Kept ${keep.size} asset(s); removed ${removed} unused (${(bytes / 1024 / 1024).toFixed(1)} MB).`);
+}
+
+export async function finishXserver(env = process.env) {
+	const base = normalizeBase(text(env, "SITE_BASE", "/emdash-test"));
+	const siteUrl = text(env, "SITE_URL", "https://test-cyujo.com/emdash-test");
+	const siteOrigin = new URL(siteUrl).origin;
+	const emdashUrl = text(env, "EMDASH_URL").replace(/\/$/, "");
+	const clientDir = path.resolve(text(env, "XSERVER_BUILD_DIR", "dist-xserver/client"));
+	const siteDir = base ? path.join(clientDir, ...base.split("/").filter(Boolean)) : clientDir;
+
+	const media = new Set();
+	const mapUrl = createUrlMapper({ base, siteOrigin, emdashUrl, media });
+	const files = (await walk(siteDir)).filter((file) => TEXT_FILES.test(file));
+	for (const file of files) {
+		const source = await readFile(file, "utf8");
+		const out = rewriteDocument(source, mapUrl, siteOrigin);
+		if (out !== source) await writeFile(file, out);
+	}
+	await downloadMedia(media, path.join(siteDir, "media"), {
+		emdashUrl,
+		token: text(env, "EMDASH_TOKEN"),
+		headers: parseHeaders(env.EMDASH_HEADERS, () => {}),
+	});
+	await pruneAssets(siteDir);
+	await writeFile(
+		path.join(siteDir, ".htaccess"),
+		`AddDefaultCharset UTF-8\nDirectoryIndex index.html\nOptions -Indexes\nErrorDocument 404 ${base}/404.html\n`,
+	);
+	console.log(`Rewrote ${files.length} page(s) under ${base || "/"} in ${siteDir}.`);
+	return { siteDir, pages: files.length, media: media.size };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+	finishXserver().catch((error) => {
+		console.error(error instanceof Error ? error.message : error);
+		process.exit(1);
+	});
+}

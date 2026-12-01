@@ -7,8 +7,11 @@ import {
 } from "emdash";
 import { PortableText } from "emdash/ui";
 import Base from "../../layouts/Base.astro";
+import { entryPaths } from "../../utils/static-paths";
 import { resolveBlogSiteIdentity } from "../../utils/site-identity";
 import "../../styles/prose.css";
+
+export const getStaticPaths = () => entryPaths("pages");
 
 const slug = decodeSlug(Astro.params.slug);
 
