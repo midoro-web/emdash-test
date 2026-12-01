@@ -87,16 +87,56 @@ CF-Access-Client-Secret: ..."
 
 ## Cloudflare へ CMS を出す
 
-静的サイトのデプロイとは別です。D1 データベース `emdash-test`（`database_id` は `wrangler.jsonc` に記入済み、リージョンは APAC）と R2 バケット `emdash-test-media` は、所有者の Cloudflare アカウントに既にあります。`npm run deploy` はその既存のデータベースとバケットに結び付きます。
+静的サイトのデプロイとは別です。D1 データベース `emdash-test`（`database_id` は `wrangler.jsonc` に記入済み、リージョンは APAC）と R2 バケット `emdash-test-media` は、所有者の Cloudflare アカウントに既にあります。`npm run deploy` はその既存のデータベースとバケットに結び付きます。スキーマ自体は適用しません。
 
 ```bash
 npx wrangler login
 npm run deploy
 ```
 
-手順の詳細は [Deploy to Cloudflare](https://docs.emdashcms.com/deployment/cloudflare/) を見てください。本番の `EMDASH_ENCRYPTION_KEY` は `npx wrangler secret put EMDASH_ENCRYPTION_KEY` で Workers に置きます。ローカルの `.env` と同じ鍵にしておくと、保存済みのプラグイン秘密値を復号できます。
+`npm run deploy` は Worker を更新するだけで、D1 のスキーマは適用しません。EmDash 1.6.0 の既定（`migrations.runtime: "auto"`）は、デプロイ後の最初のリクエストでマイグレーションを掛けようとします。Workers の1リクエストでは、マイグレーションが多いときやロックが残ったときに適用をやめ、次の本文で **HTTP 503** を返します。
 
-このリポジトリの GitHub Actions は Workers へはデプロイしません。Workers への更新は上のコマンドです。
+```text
+Database migrations are required. Apply the deployment migration manifest and retry.
+```
+
+このときは、ビルドが書いた `.emdash/migrations.json` を `emdash migrate` でリモートの D1 に適用します。`wrangler login` の OAuth は使われません。別の API トークンが必要です。
+
+1. Cloudflare の **My Profile → API Tokens → Create Token → Custom token** で、アカウント権限 **D1: Edit** のトークンを作ります。値は Git に入れません。
+2. PowerShell でリポジトリのフォルダを開き、アカウント ID を確認します。`npx wrangler whoami` の Account ID です。
+
+```powershell
+npm install
+npm run build
+npx wrangler whoami
+$env:CLOUDFLARE_ACCOUNT_ID = "<whoami の Account ID>"
+$env:CLOUDFLARE_API_TOKEN = "<D1 Edit の API トークン>"
+# emdash migrate は .env を読まない。このセッションの環境変数として渡す。
+npm run migrate:remote:status
+npm run migrate:remote
+```
+
+`npm run migrate:remote` は対象を表示し、`Apply EmDash migrations to <account>/emdash-test/a228d2fd-f634-475b-88ec-3001cb381203? [y/N]` と聞きます。アカウントとデータベース UUID がそれなら `y` を入力します。プロンプトが出ず、`--expected-target-fingerprint` を求められたときは、同じコマンドを `npx` で直接実行します。
+
+```powershell
+npx emdash migrate --wrangler-config wrangler.jsonc
+```
+
+適用後に確認します。終了コード 0 なら、Worker を再デプロイしなくても数十秒以内にページが返ります。
+
+```powershell
+npm run migrate:remote:check
+```
+
+`migrate:remote:status` が `Migration lock: held since ... (id <数字>)` と出した場合、失敗した適用がロックを残しています。マイグレーションが動いていないことを確認してから、表示された id で引き継ぎます。
+
+```powershell
+npx emdash migrate --take-over-lock <id> --wrangler-config wrangler.jsonc
+```
+
+手順の詳細は [Deploy to Cloudflare](https://docs.emdashcms.com/deployment/cloudflare/) と [Manage core database migrations](https://docs.emdashcms.com/deployment/core-migrations/) です。本番の `EMDASH_ENCRYPTION_KEY` は `npx wrangler secret put EMDASH_ENCRYPTION_KEY` で Workers に置きます。ローカルの `.env` と同じ鍵にしておくと、保存済みのプラグイン秘密値を復号できます。
+
+このリポジトリの GitHub Actions は Workers へはデプロイしません。Workers への更新は `npm run deploy` です。EmDash を上げたあとに同じ 503 が出たら、もう一度 `npm run build` してから `npm run migrate:remote` を実行します。
 
 ## Xserver に SSH 鍵を登録する
 
