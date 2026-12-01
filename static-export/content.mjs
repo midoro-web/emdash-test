@@ -3,23 +3,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { plainText, safeSlug } from "./html.mjs";
+import { describeHeaders, diagnosticsInterceptor, parseHeaders } from "./http.mjs";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const samplePostsPath = path.join(here, "sample", "posts.json");
 export const sampleDir = path.join(here, "sample");
-
-function headerRecord(raw) {
-	const result = {};
-	if (!raw) return result;
-	for (const line of String(raw).split("\n")) {
-		const index = line.indexOf(":");
-		if (index === -1) continue;
-		const name = line.slice(0, index).trim();
-		const value = line.slice(index + 1).trim();
-		if (name) result[name] = value;
-	}
-	return result;
-}
 
 function asArray(value) {
 	if (Array.isArray(value)) return value;
@@ -146,11 +134,13 @@ export async function loadContent(env) {
 async function loadFromApi(env, baseUrl, token, localhost) {
 	const { EmDashClient } = await import("emdash/client");
 	const { customHeadersInterceptor } = await import("emdash/client/cf-access");
+	const headers = parseHeaders(env.EMDASH_HEADERS);
+	console.log(describeHeaders(headers));
 	const client = new EmDashClient({
 		baseUrl,
 		token: token || undefined,
 		devBypass: localhost && !token,
-		interceptors: [customHeadersInterceptor(headerRecord(env.EMDASH_HEADERS))],
+		interceptors: [customHeadersInterceptor(headers), diagnosticsInterceptor()],
 	});
 	const collection = (env.EMDASH_COLLECTION || "posts").trim() || "posts";
 	const items = await listPublished(client, collection);

@@ -4,6 +4,7 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 
 import { collectMediaSources, sitePath } from "./html.mjs";
+import { describeResponse } from "./http.mjs";
 
 const MAX_BYTES = 25 * 1024 * 1024;
 
@@ -78,9 +79,11 @@ async function materialize(src, mediaDir, options) {
 			if (options.token) headers.Authorization = `Bearer ${options.token}`;
 			Object.assign(headers, options.headers || {});
 		}
-		const response = await fetch(remote, { headers, redirect: "follow" });
+		const request = new Request(remote, { headers, redirect: "follow" });
+		const response = await fetch(request);
 		if (!response.ok) {
 			console.warn(`Media ${remote} returned HTTP ${response.status}. Leaving the remote URL.`);
+			if (response.status === 401 || response.status === 403) console.warn(await describeResponse(request, response));
 			return null;
 		}
 		const bytes = Buffer.from(await response.arrayBuffer());
