@@ -289,7 +289,7 @@ Xserver は静的ファイルのまま、送信の受け取りだけをフォー
 
 ### 設定
 
-1. **Resend**: アカウントを作り、**Domains** で送信元のドメインを追加します。表示された DNS レコード（DKIM の TXT、SPF の MX と TXT）を、ドメインの DNS（Xserver ならサーバーパネルの **DNSレコード設定**）に追加し、Verified になるのを待ちます。送信専用のサブドメイン（例: `send.example.com`）を使うと、既存のメールの SPF に影響しません。**API Keys** で、**Sending access** のキーを作ります。
+1. **Resend**: アカウントを作り、**Domains** で送信元のドメインを追加します。表示された DNS レコード（2026 年 12 月時点では DKIM の TXT `resend._domainkey` と、SPF 用の CNAME `rsend`・`send`）を、ドメインの DNS（Xserver ならサーバーパネルの **DNSレコード設定**）に追加し、Verified になるのを待ちます。SPF はサブドメイン側に置かれるので、送信元がルートドメイン（`@example.com`）でも既存の SPF・MX には影響しません。**Enable receiving は OFF のまま**にします（ON にすると受信先の MX の変更を求められる）。**API Keys** で、**Sending access** のキーを作ります。
 2. **Turnstile**: Cloudflare ダッシュボードの **Turnstile → ウィジェットを追加** で、ホスト名に公開サイトのドメイン（例: `test-cyujo.com`）を入れ、モードは **Managed** にします。サイトキーとシークレットキーを控えます。
 3. **Worker**: `workers/contact/wrangler.jsonc` の `ALLOWED_ORIGINS`（例: `https://test-cyujo.com`）と `TURNSTILE_HOSTNAMES` を公開サイトに合わせ、秘密値を入れてデプロイします。
 
