@@ -443,6 +443,7 @@ meta タグは `<head>` の中にありますが、手前に 1 行の長いフ�
 | ビルドが `Establishing remote connection` の後で失敗 | `CLOUDFLARE_API_TOKEN` の権限不足、`CLOUDFLARE_ACCOUNT_ID` の誤り | 手順 6-3 |
 | Worker が **HTTP 503**（`Database migrations are required`） | D1 にマイグレーションが当たっていない | 手順 4-5 |
 | 管理画面で公開した記事が、Worker のサイトには出るのに Xserver に出ない | 公開時に GitHub を起動する設定（10 章）が無い、トークンの期限切れ、対象コレクションに含まれていない。定期実行は当てにならない | 10 章を設定する。急ぐときは Actions の **Run workflow** |
+| 10 章を設定したのに Actions が起動しない | プラグインが GitHub を呼ぶ前に止まっている。原因は Worker のログに `[plugin:github-dispatch] GitHub dispatch skipped: <理由>` か `GitHub dispatch failed` として出る | `npx wrangler tail <Worker 名>` を実行したまま記事を公開し、ログを見る。`invalid repository` なら「GitHub リポジトリ」を `owner/name` だけにする（URL を貼っていた。新しい版のプラグインは URL も受け付ける）。`missing token` ならトークン未入力、`collection not selected` なら対象コレクション、`failed` の 401・403・404 ならトークンの権限か対象リポジトリ |
 | 新しく作ったページだけ Xserver で 404 | 動的ページに `getStaticPaths()` が無い | 手順 12 の注意 |
 | ソースを見ても noindex が見当たらない | 長い `<style>` の後ろにあって見落としている | [9 章](#noindex-の確かめ方)の方法で検索する |
 | フォームで `Your message could not be sent`、Worker のログに `CONTACT_TO must be ...`（古い版では `Resend returned HTTP 422: Invalid to field`） | `CONTACT_TO` に余計な文字（引用符、全角の `＠`、コピーで混ざった見えない文字）が入った | [15-5](#15-5-worker-の設定とデプロイ)。値をキーボードで直接入力し直す |
