@@ -11,7 +11,7 @@ EmDash で書いた投稿を、Astro テンプレートのまま静的 HTML に�
 
 管理画面は `https://<Workers のホスト>/_emdash/admin` です。読者が開く URL は Xserver 側です。
 
-同じ構成を別のサイトでゼロから作るときは、[構築マニュアル](docs/setup-manual.md)を上から順に進めてください。
+同じ構成を別のサイトでゼロから作るときは、[構築マニュアル](docs/setup-manual.md)を上から順に進めてください。採用の判断や運用上の注意（メリット・デメリット、セキュリティ）は [構成の評価](docs/architecture-review.md) にあります。
 
 ## 静的ビルドの仕組み
 
