@@ -147,6 +147,19 @@ function firstText(...values) {
 }
 
 /**
+ * Accept what people paste into the repository field: a GitHub URL, a
+ * trailing .git or slash, or full-width spaces. Anything that is still
+ * not owner/name is left for buildDispatchRequest to reject.
+ */
+export function normalizeRepository(value) {
+	return value
+		.replace(/[\s　]+/g, "")
+		.replace(/^(?:https?:\/\/)?(?:www\.)?github\.com\//i, "")
+		.replace(/\.git$/i, "")
+		.replace(/\/+$/, "");
+}
+
+/**
  * Merge the admin form with Worker secrets. Settings win when they are set.
  * An empty form field falls through to the environment, then to the default.
  */
@@ -154,7 +167,7 @@ export function resolveDispatchSettings(values = {}, env = {}) {
 	const enabled = values.enabled === false ? false : true;
 	return {
 		enabled,
-		repository: firstText(values.repository, env.GITHUB_DISPATCH_REPOSITORY),
+		repository: normalizeRepository(firstText(values.repository, env.GITHUB_DISPATCH_REPOSITORY)),
 		token: firstText(values.token, env.GITHUB_DISPATCH_TOKEN),
 		mode: firstText(values.mode, env.GITHUB_DISPATCH_MODE) || "workflow_dispatch",
 		workflow: firstText(values.workflow, env.GITHUB_DISPATCH_WORKFLOW) || DEFAULT_WORKFLOW,

@@ -72,3 +72,21 @@ test("notifyGitHub treats GitHub's 204 as success", async () => {
 	assert.equal(result.ok, true);
 	assert.equal(result.status, 204);
 });
+
+test("a pasted GitHub URL in the repository field still dispatches", () => {
+	for (const repository of [
+		"https://github.com/midoro-web/emdash-test",
+		"https://github.com/midoro-web/emdash-test/",
+		"github.com/midoro-web/emdash-test.git",
+		"　midoro-web/emdash-test ",
+	]) {
+		const settings = resolveDispatchSettings({ repository, token: "ghp_example" });
+		assert.equal(settings.repository, "midoro-web/emdash-test", repository);
+		assert.equal(
+			buildDispatchRequest(settings, payload).url,
+			"https://api.github.com/repos/midoro-web/emdash-test/actions/workflows/publish-xserver.yml/dispatches",
+		);
+	}
+	const other = resolveDispatchSettings({ repository: "https://gitlab.com/midoro-web/emdash-test", token: "ghp_example" });
+	assert.equal(buildDispatchRequest(other, payload).error, "invalid repository");
+});
