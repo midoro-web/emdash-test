@@ -370,7 +370,7 @@ meta タグは `<head>` の中にありますが、手前に 1 行の長いフ�
 | 項目 | 入力 |
 | --- | --- |
 | 公開時に GitHub Actions を起動する | ON |
-| GitHub リポジトリ | `<あなた>/<my-blog>`（`owner/name` の形） |
+| GitHub リポジトリ | `<あなた>/<my-blog>`。**`owner/name` だけ**を入れる（`https://github.com/...` の URL ではない） |
 | GitHub トークン | 10-1 の `github_pat_...` |
 | 起動方法 | `workflow_dispatch（推奨）` |
 | Workflow ファイル名 | `publish-xserver.yml`（初期値のまま） |
@@ -381,11 +381,34 @@ meta タグは `<head>` の中にありますが、手前に 1 行の長いフ�
 
 ### 10-3. 確かめる
 
-1. テスト記事を公開します（公開済みの記事を更新して公開し直すのでも構いません）。
-2. GitHub の **Actions** に、`workflow_dispatch` の実行が自動で出ることを確認します。
-3. 1〜2 分後、Xserver の公開サイトに反映されていることを確認します。
+1. 手元のターミナルで Worker のログを流しておきます（リポジトリのフォルダで実行）。
 
-出ない場合は、トークンの権限（Actions: Read and write、対象リポジトリ）、リポジトリ名の綴り、対象コレクションを確認します。
+   ```bash
+   npx wrangler tail <Worker 名> --format pretty
+   ```
+
+2. テスト記事を公開します（公開済みの記事を少し直して **公開** し直すのでも構いません。下書きの保存だけでは起動しません）。
+3. ログに次の行が出れば、GitHub が受け付けています。
+
+   ```
+   [plugin:github-dispatch] GitHub dispatch accepted
+   ```
+
+4. GitHub の **Actions** に `workflow_dispatch` の実行が自動で出て、1〜2 分後に Xserver に反映されることを確認します。
+
+ログの行で原因が分かります。
+
+| ログ | 意味 | 対処 |
+| --- | --- | --- |
+| `GitHub dispatch accepted` | 成功 | — |
+| `GitHub dispatch skipped: invalid repository` | リポジトリ欄が `owner/name` の形でない（URL を貼った、余計な文字がある） | `owner/name` だけにして保存し直す |
+| `GitHub dispatch skipped: missing token` | トークンが入っていない | 10-2 でトークンを入れる |
+| `GitHub dispatch skipped: collection not selected` | 公開したものが対象コレクションに無い（例: `pages` を足していない） | 対象コレクションを `posts,pages` にする |
+| `GitHub dispatch skipped: disabled` | 「公開時に GitHub Actions を起動する」が OFF | ON にする |
+| `GitHub dispatch failed`（status 401・403・404） | トークンの期限切れ・権限不足・対象リポジトリ違い、または Workflow ファイル名の誤り | 10-1 でトークンを作り直す、ファイル名を確認する |
+| 何も出ない | 公開ではなく下書き保存だった、または Worker に古い版がデプロイされている | 公開し直す。`npm run deploy` |
+
+実際の構築では、リポジトリ欄に URL を貼って `invalid repository` で止まっていました。新しい版のプラグインは URL や末尾の `.git` を自動で `owner/name` に直しますが、反映には Worker の再デプロイ（`npm run deploy`）が必要です。
 
 ### 自動では起動しない変更
 
@@ -415,11 +438,28 @@ meta タグは `<head>` の中にありますが、手前に 1 行の長いフ�
 | やりたいこと | 手順 |
 | --- | --- |
 | 記事を書く・直す | 管理画面で編集して「公開」。手順 10 を済ませていれば自動で反映 |
-| 見た目・ページ構成を変える | `src/` を直して push（Xserver に反映）。Worker 側のプレビューにも反映するなら `npm run deploy` も実行 |
+| 見た目・ページ構成を変える | `src/` を直して push（Xserver に反映）。Worker 側にも反映するには `npm run deploy` も実行（下の「Worker と Xserver のずれ」） |
+| プラグイン（`plugins/`）を直す | push だけでは動きが変わらない。プラグインは Worker の中で動くので `npm run deploy` が必要 |
 | サイト名・メニュー・ウィジェットを変える | 管理画面で変更して保存。次の公開か手動実行で反映 |
 | EmDash を更新する | 依存関係を上げて `npm run deploy`。503 が出たら手順 4-5 のマイグレーション |
 | 反映されないとき | Actions の実行履歴とログを見る。公開した時刻に `workflow_dispatch` の実行が無ければ、10 章の設定（トークンの期限切れを含む） |
 | GitHub のトークンの期限が近い | 10-1 で作り直し、10-2 の「GitHub トークン」を入れ替える |
+
+### Worker と Xserver のずれ
+
+GitHub Actions がデプロイするのは **Xserver だけ**です。Worker（管理画面とそのプレビュー、`<Worker>.workers.dev` の表示）は `npm run deploy` を実行したときにしか更新されません。そのため、テンプレートやプラグインを push しただけだと次のようにずれます。
+
+| 変更 | Xserver | Worker |
+| --- | --- | --- |
+| 記事・固定ページの公開 | 自動で反映（10 章） | すぐ反映 |
+| `src/`（テンプレート）を push | 反映 | **古いまま**（新しいページは 404、プレビューの見た目が違う） |
+| `plugins/` を push | 影響なし | **古いまま**（公開時の動きが変わらない） |
+
+テンプレートやプラグインを変えたら、push に加えて `npm run deploy` を実行してください。今どの時点のコードが Worker に入っているかは、次で確かめられます。
+
+```bash
+npx wrangler deployments list --name <Worker 名>
+```
 
 テンプレートに**新しいページを足す**ときは、次を守ります（守らないと Xserver で 404 になったり、壊れた部品が出たりします）。
 
