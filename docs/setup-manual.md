@@ -338,18 +338,63 @@ meta タグは `<head>` の中にありますが、手前に 1 行の長いフ�
 
 ## 10. 記事の公開で自動反映させる
 
-ここまでの状態では、反映は main への push、手動実行、1 日 2 回の定期実行（日本時間 3:00 と 15:00）だけです。管理画面で「公開」を押したら自動で反映されるようにします。
+**この章を済ませないと、管理画面で記事を公開しても Xserver には出ません。** Worker のサイト（管理画面のプレビュー）にはすぐ出るので、「公開したのに Xserver だけ古い」状態になります。
 
-1. GitHub で **fine-grained personal access token** を作ります。
-   - Repository access: このリポジトリだけ
-   - Permissions: **Actions: Read and write**（ほかは不要）
-2. EmDash の管理画面でプラグイン設定 **GitHub dispatch** を開きます。
-   - GitHub リポジトリ: `<あなた>/<my-blog>`
-   - GitHub トークン: 1 のトークン
-   - 起動方法: `workflow_dispatch`（初期値）
-3. テスト記事を公開し、Actions に `workflow_dispatch` の実行が出ることを確認します。
+この章の前の時点で Xserver が更新されるのは、次のときだけです。
 
-公開から反映までは 1〜2 分です。
+| きっかけ | 当てにできるか |
+| --- | --- |
+| main への push | ○（コードを変えたときだけ） |
+| Actions の **Run workflow**（手動） | ○（毎回人が押す必要がある） |
+| 1 日 2 回の定期実行（日本時間 3:00 と 15:00） | **✕**。GitHub の定期実行は混雑時に遅れたり飛ばされたりします。実際、構築直後は一度も動きませんでした。取りこぼしの保険と考えてください |
+
+管理画面で「公開」を押したら自動でビルドが走るよう、同梱のプラグイン **GitHub dispatch** に GitHub のトークンを設定します。
+
+### 10-1. GitHub のトークンを作る
+
+<https://github.com/settings/personal-access-tokens/new>（**Fine-grained token**）を開きます。
+
+| 項目 | 設定 |
+| --- | --- |
+| Token name | `my-blog-dispatch` など |
+| Expiration | 任意。**期限が切れると自動反映が黙って止まる**ので、長め（例: 1 年）にして期限の日を控えておく |
+| Repository access | **Only select repositories** → このリポジトリだけ |
+| Permissions → Repository permissions | **Actions: Read and write**（ほかは No access のまま） |
+
+**Generate token** で表示される `github_pat_...` は一度しか表示されません。チャットなどに貼らず、そのまま 10-2 で入力します。
+
+### 10-2. 管理画面に設定する
+
+管理画面（`https://<Worker>.workers.dev/_emdash/admin`）→ プラグイン → **GitHub dispatch** の設定を開き、次のように入れて保存します。
+
+| 項目 | 入力 |
+| --- | --- |
+| 公開時に GitHub Actions を起動する | ON |
+| GitHub リポジトリ | `<あなた>/<my-blog>`（`owner/name` の形） |
+| GitHub トークン | 10-1 の `github_pat_...` |
+| 起動方法 | `workflow_dispatch（推奨）` |
+| Workflow ファイル名 | `publish-xserver.yml`（初期値のまま） |
+| 起動するブランチ | `main`（初期値のまま） |
+| 対象コレクション | **`posts,pages`**（初期値は `posts` だけで、About などの固定ページを直しても反映されない） |
+
+トークンは管理画面の設定に、Worker の `EMDASH_ENCRYPTION_KEY` で暗号化して保存されます。管理画面の欄を空にして、Worker の秘密値（`npx wrangler secret put GITHUB_DISPATCH_TOKEN`、`GITHUB_DISPATCH_REPOSITORY`）で渡すこともできます。
+
+### 10-3. 確かめる
+
+1. テスト記事を公開します（公開済みの記事を更新して公開し直すのでも構いません）。
+2. GitHub の **Actions** に、`workflow_dispatch` の実行が自動で出ることを確認します。
+3. 1〜2 分後、Xserver の公開サイトに反映されていることを確認します。
+
+出ない場合は、トークンの権限（Actions: Read and write、対象リポジトリ）、リポジトリ名の綴り、対象コレクションを確認します。
+
+### 自動では起動しない変更
+
+起動のきっかけは「記事・固定ページの**公開**と**非公開**」だけです。次の変更では起動しません。反映したいときは、記事を何か 1 つ公開し直すか、Actions の **Run workflow** を押します。
+
+- 下書きの保存
+- サイト名・タグラインなどのサイト設定
+- メニュー、ウィジェット
+- カテゴリ・タグの名前の変更（記事を公開し直すまで反映されない）
 
 ---
 
@@ -373,7 +418,8 @@ meta タグは `<head>` の中にありますが、手前に 1 行の長いフ�
 | 見た目・ページ構成を変える | `src/` を直して push（Xserver に反映）。Worker 側のプレビューにも反映するなら `npm run deploy` も実行 |
 | サイト名・メニュー・ウィジェットを変える | 管理画面で変更して保存。次の公開か手動実行で反映 |
 | EmDash を更新する | 依存関係を上げて `npm run deploy`。503 が出たら手順 4-5 のマイグレーション |
-| 反映されないとき | Actions の実行履歴とログを見る |
+| 反映されないとき | Actions の実行履歴とログを見る。公開した時刻に `workflow_dispatch` の実行が無ければ、10 章の設定（トークンの期限切れを含む） |
+| GitHub のトークンの期限が近い | 10-1 で作り直し、10-2 の「GitHub トークン」を入れ替える |
 
 テンプレートに**新しいページを足す**ときは、次を守ります（守らないと Xserver で 404 になったり、壊れた部品が出たりします）。
 
@@ -396,6 +442,7 @@ meta タグは `<head>` の中にありますが、手前に 1 行の長いフ�
 | `Permission denied (publickey)` | 公開鍵が Xserver に登録されていない、ユーザー名の誤り | 手順 7-3、`XSERVER_USER` を確認 |
 | ビルドが `Establishing remote connection` の後で失敗 | `CLOUDFLARE_API_TOKEN` の権限不足、`CLOUDFLARE_ACCOUNT_ID` の誤り | 手順 6-3 |
 | Worker が **HTTP 503**（`Database migrations are required`） | D1 にマイグレーションが当たっていない | 手順 4-5 |
+| 管理画面で公開した記事が、Worker のサイトには出るのに Xserver に出ない | 公開時に GitHub を起動する設定（10 章）が無い、トークンの期限切れ、対象コレクションに含まれていない。定期実行は当てにならない | 10 章を設定する。急ぐときは Actions の **Run workflow** |
 | 新しく作ったページだけ Xserver で 404 | 動的ページに `getStaticPaths()` が無い | 手順 12 の注意 |
 | ソースを見ても noindex が見当たらない | 長い `<style>` の後ろにあって見落としている | [9 章](#noindex-の確かめ方)の方法で検索する |
 | フォームで `Your message could not be sent`、Worker のログに `CONTACT_TO must be ...`（古い版では `Resend returned HTTP 422: Invalid to field`） | `CONTACT_TO` に余計な文字（引用符、全角の `＠`、コピーで混ざった見えない文字）が入った | [15-5](#15-5-worker-の設定とデプロイ)。値をキーボードで直接入力し直す |
