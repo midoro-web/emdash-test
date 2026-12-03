@@ -95,3 +95,33 @@ test("the Xserver pass replaces Astro image endpoint URLs with local media", () 
 	assert.equal(out, '<img src="/emdash-test/media/01XYZ.jpg" srcset="/emdash-test/media/01XYZ.jpg 640w, /emdash-test/media/01XYZ.jpg 1200w">');
 	assert.deepEqual([...media], ["01XYZ.jpg"]);
 });
+
+test("the sync check spots entries published, changed, or unpublished since the deploy", async () => {
+	const { compare, fetchPublished } = await import("./sync.mjs");
+	const pages = {
+		posts: [
+			{ items: [{ id: "p1", slug: "first", status: "published", liveRevisionId: "r1" }], nextCursor: "c2" },
+			{ items: [{ id: "p2", slug: "second", status: "published", liveRevisionId: "r9" }] },
+		],
+	};
+	const api = {
+		list: async (collection, { cursor }) => {
+			if (!pages[collection]) throw Object.assign(new Error("not found"), { status: 404 });
+			return cursor ? pages[collection][1] : pages[collection][0];
+		},
+	};
+	const current = await fetchPublished(api);
+	assert.deepEqual(current.map((entry) => `${entry.collection}/${entry.id}@${entry.revision}`), ["posts/p1@r1", "posts/p2@r9"]);
+
+	const deployed = [
+		{ collection: "posts", id: "p1", slug: "first", revision: "r1" },
+		{ collection: "posts", id: "p2", slug: "second", revision: "r2" },
+		{ collection: "pages", id: "a1", slug: "about", revision: "r5" },
+	];
+	const result = compare(deployed, [...current, { collection: "posts", id: "p3", slug: "third", revision: "r1" }]);
+	assert.equal(result.stale, true);
+	assert.deepEqual(result.changed.map((entry) => entry.id), ["p2"]);
+	assert.deepEqual(result.removed.map((entry) => entry.id), ["a1"]);
+	assert.deepEqual(result.added.map((entry) => entry.id), ["p3"]);
+	assert.equal(compare(current, current).stale, false);
+});
