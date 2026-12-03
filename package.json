@@ -19,7 +19,8 @@
     "migrate:remote": "emdash migrate --wrangler-config wrangler.jsonc",
     "migrate:remote:status": "emdash migrate --status --wrangler-config wrangler.jsonc",
     "migrate:remote:check": "emdash migrate --check --wrangler-config wrangler.jsonc",
-    "build:xserver": "astro build --config astro.static.config.mjs && node static-export/xserver.mjs",
+    "build:xserver": "node static-export/sync.mjs snapshot && astro build --config astro.static.config.mjs && node static-export/xserver.mjs",
+    "check:sync": "node static-export/sync.mjs check",
     "test": "node --test static-export/xserver.test.mjs workers/contact/src/index.test.js plugins/github-dispatch/dispatch.test.js plugins/approval/approval.test.js",
     "typecheck": "astro check"
   },
