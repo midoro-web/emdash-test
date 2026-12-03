@@ -3,8 +3,9 @@
 // The form on /contact/ posts multipart form data here. The Worker checks the
 // origin, limits how often messages can be sent, verifies the Turnstile token,
 // and mails the message to CONTACT_TO through Resend with the visitor's
-// address as Reply-To. Nothing is stored, and nothing is ever sent to the
-// address the visitor typed, so the form cannot mail third parties.
+// address as Reply-To. Nothing is stored. With AUTO_REPLY on, the visitor
+// also gets a fixed acknowledgement that carries none of what they typed, so
+// the form cannot be used to mail chosen text to a third party.
 
 const RESEND_URL = "https://api.resend.com/emails";
 const SITEVERIFY_URL = "https://challenges.cloudflare.com/turnstile/v0/siteverify";
@@ -44,7 +45,10 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
 	const fields = readFields(form);
 
 	// Bots fill the hidden field. Answer as if it worked so they move on.
-	if (fields.website) return json({ ok: true }, 200, cors);
+	if (fields.website) {
+		console.log("Dropped a submission with the hidden field filled.");
+		return json({ ok: true }, 200, cors);
+	}
 
 	const invalid = validate(fields);
 	if (invalid.length) return json({ ok: false, error: "invalid", fields: invalid }, 400, cors);
@@ -52,6 +56,19 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
 	const verified = await verifyTurnstile(fields.token, ip, env, fetchImpl);
 	if (!verified) return json({ ok: false, error: "verification_failed" }, 400, cors);
 
+	const sent = await sendMail(buildEmail(fields, env, { origin: request.headers.get("Origin"), ip }), env, fetchImpl);
+	if (!sent.ok) return json({ ok: false, error: "send_failed" }, 502, cors);
+	console.log(`Contact message sent (Resend id ${sent.id}).`);
+
+	// The owner has the message, so a failed acknowledgement is only logged.
+	if (autoReplyEnabled(env)) {
+		const reply = await sendMail(buildAutoReply(fields, env), env, fetchImpl);
+		if (reply.ok) console.log(`Auto-reply sent (Resend id ${reply.id}).`);
+	}
+	return json({ ok: true }, 200, cors);
+}
+
+async function sendMail(email, env, fetchImpl) {
 	const response = await fetchImpl(RESEND_URL, {
 		method: "POST",
 		headers: {
@@ -59,13 +76,41 @@ export async function handleRequest(request, env, fetchImpl = fetch) {
 			"Content-Type": "application/json",
 			"User-Agent": "emdash-test-contact/1.0",
 		},
-		body: JSON.stringify(buildEmail(fields, env, { origin: request.headers.get("Origin"), ip })),
+		body: JSON.stringify(email),
 	});
+	const text = await response.text();
 	if (!response.ok) {
-		console.error(`Resend returned HTTP ${response.status}: ${(await response.text()).slice(0, 300)}`);
-		return json({ ok: false, error: "send_failed" }, 502, cors);
+		console.error(`Resend returned HTTP ${response.status}: ${text.slice(0, 300)}`);
+		return { ok: false };
 	}
-	return json({ ok: true }, 200, cors);
+	let id = "unknown";
+	try {
+		id = JSON.parse(text).id || id;
+	} catch {
+		// Keep "unknown".
+	}
+	return { ok: true, id };
+}
+
+export function autoReplyEnabled(env) {
+	return env.AUTO_REPLY === "true" || env.AUTO_REPLY === "1";
+}
+
+/**
+ * The acknowledgement to the visitor. Only fixed text from the Worker's
+ * settings: nothing the visitor typed (name, subject, message) goes into it,
+ * so the form cannot be used to send someone else a message of a stranger's
+ * choosing.
+ */
+export function buildAutoReply(fields, env) {
+	return {
+		from: env.CONTACT_FROM,
+		to: [fields.email],
+		subject: env.AUTO_REPLY_SUBJECT || "お問い合わせを受け付けました",
+		text:
+			env.AUTO_REPLY_TEXT ||
+			"お問い合わせありがとうございます。内容を確認のうえ、担当者よりご連絡します。\n\nこのメールは送信専用のため、返信いただいてもお答えできません。",
+	};
 }
 
 /**
