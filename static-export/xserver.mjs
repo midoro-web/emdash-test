@@ -14,6 +14,7 @@ import { pathToFileURL } from "node:url";
 import * as pagefind from "pagefind";
 
 import { describeResponse, parseHeaders } from "./http.mjs";
+import { SNAPSHOT_PATH } from "./sync.mjs";
 
 const TEXT_FILES = /\.(html|xml)$/;
 const MEDIA_PREFIX = "/_emdash/api/media/file/";
@@ -182,6 +183,25 @@ async function buildSearchIndex(siteDir) {
 	}
 }
 
+/**
+ * Publish the snapshot sync.mjs took before the build as build-info.json,
+ * for the sync check to compare against. The snapshot is consumed so a later
+ * build cannot ship a stale one.
+ */
+async function publishBuildInfo(siteDir) {
+	let snapshot;
+	try {
+		snapshot = await readFile(SNAPSHOT_PATH, "utf8");
+	} catch {
+		const message = "No build snapshot (run node static-export/sync.mjs snapshot before the build).";
+		if (process.env.CI) throw new Error(message);
+		console.warn(`${message} build-info.json is not written.`);
+		return;
+	}
+	await writeFile(path.join(siteDir, "build-info.json"), snapshot);
+	await rm(SNAPSHOT_PATH);
+}
+
 /** Add a robots noindex tag unless the page already has a robots tag. */
 export function addNoIndex(html) {
 	if (/<meta\s+name="robots"/i.test(html)) return html;
@@ -226,6 +246,7 @@ export async function finishXserver(env = process.env) {
 	});
 	await pruneAssets(siteDir);
 	await writeFile(path.join(siteDir, ".htaccess"), renderHtaccess(base, noIndex));
+	await publishBuildInfo(siteDir);
 	console.log(`Rewrote ${files.length} page(s) under ${base || "/"} in ${siteDir}.`);
 	return { siteDir, pages: files.length, media: media.size };
 }

@@ -224,8 +224,17 @@ npx emdash migrate --take-over-lock <id> --wrangler-config wrangler.jsonc
 - Actions タブからの **Run workflow**（`workflow_dispatch`）
 - `repository_dispatch` の event type `emdash-publish`
 - 毎日 2 回（日本時間の 3:00 と 15:00）。フックを外しても、その日のうちに公開されます
+- 同期の確認（`.github/workflows/sync-check.yml`）が、ずれを見つけたとき
 
 同時に二つの rsync が走らないよう、実行中のジョブが終わるまで次を待ちます。
+
+### 同期の確認（sync-check）
+
+ビルドの最初に、公開中の記事・固定ページと、それぞれの公開中の版（`liveRevisionId`）を記録し、サイトに `build-info.json` として出します（`static-export/sync.mjs snapshot`）。`sync-check.yml` は 30 分ごとにこれを EmDash の今の公開状態と照合し（`npm run check:sync`）、公開・更新・非公開のずれがあれば公開ワークフローを起動し直します。
+
+- 公開の通知が届かなかった、ビルドが失敗した、ビルド中に別の記事が公開された、のどれでも、次の確認でずれとして見つかります。
+- 直近 2 回の公開ワークフローが続けて失敗しているときは、起動し直さずに確認のジョブを失敗させます（失敗し続けるビルドを 30 分ごとに繰り返さないため。GitHub から失敗の通知が届きます）。
+- サイト設定・メニュー・ウィジェットの変更は照合の対象外です。
 
 ### 投稿の公開で起動する
 
@@ -339,6 +348,7 @@ Xserver は静的ファイルのまま、送信の受け取りだけをフォー
 | `_astro/` | CSS・JS・フォント |
 | `media/` | ダウンロードした画像 |
 | `pagefind/` | 検索の索引 |
+| `build-info.json` | ビルドしたときの公開記事と版の一覧（同期の確認に使う） |
 | `404.html` | 不明な URL |
 | `.htaccess` | UTF-8、ディレクトリ一覧の無効化、404、本公開前の `X-Robots-Tag` |
 
@@ -360,6 +370,7 @@ SITE_URL=https://test-cyujo.com/emdash-test
 | `npm run deploy` | Workers へデプロイ |
 | `npm run deploy:contact` | メールフォームの Worker へデプロイ |
 | `npm run build:xserver` | Xserver 向けの静的 HTML（本番の D1 を読む） |
+| `npm run check:sync` | 公開中のサイトが EmDash の公開状態と一致しているか確かめる（`SITE_URL`・`EMDASH_URL`・`EMDASH_TOKEN`・`EMDASH_HEADERS` が必要） |
 | `npm test` | 後処理、メールフォームの Worker、GitHub 起動リクエストのテスト |
 
 ## うまくいかないとき
