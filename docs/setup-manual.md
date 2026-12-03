@@ -320,6 +320,32 @@ CF-Access-Client-Secret: xxxxxxxxxxxxxxxxxxxxxxxx
 
 失敗したら [13. つまずきやすい所](#13-つまずきやすい所) を見てください。
 
+### Actions の実行の見方
+
+1 回の実行は 1〜2 分です。成否は、ログの中身ではなく**実行一覧のアイコン**で判断します。
+
+| アイコン | 状態 |
+| --- | --- |
+| 黄色の丸（回転） | 実行中 |
+| 緑のチェック | 成功 |
+| 赤のバツ | 失敗。ログの赤い行から原因を見る（[13 章](#13-つまずきやすい所)） |
+
+ログを見ていて「止まっている」ように見えても、たいてい正常です。
+
+- 最後の手順「Publish to Xserver」は、rsync が**転送したファイルを表示しない設定**で動きます。成功しても、最後に出るのは次の警告だけです。
+
+  ```
+  ** WARNING: connection is not using a post-quantum key exchange algorithm.
+  ** This session may be vulnerable to "store now, decrypt later" attacks.
+  ** The server may need to be upgraded. See https://openssh.com/pq.html
+  ```
+
+  これは「Xserver の SSH が最新の暗号方式（耐量子暗号）に未対応」という注意書きで、毎回出ます。通信は暗号化されており、失敗でもありません。対応するのは Xserver 側なので、こちらでできることはありません。
+- 転送中（数秒〜十数秒）にログを開くと、この警告の後で止まっているように見えます。ページを再読み込みして、アイコンが緑になっていれば完了です。
+- ワークフローには **20 分の上限**があります。黄色のまま 20 分を過ぎると自動で失敗になります。それより前に黄色のまま長く動かない場合は、Xserver への SSH 接続で待たされている可能性があります（[13 章](#13-つまずきやすい所)の SSH の行）。
+
+実行のきっかけ（`push`、`workflow_dispatch`、`schedule`）は、実行一覧の各行に表示されます。記事の公開で起動した実行は `workflow_dispatch`、1 日 2 回の定期実行は `schedule` です。
+
 ### noindex の確かめ方
 
 本公開まで、全ページに次の 2 つが付きます。
