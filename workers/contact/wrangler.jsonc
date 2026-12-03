@@ -24,6 +24,12 @@
 		// Hostnames the Turnstile token must have been issued on.
 		"TURNSTILE_HOSTNAMES": "test-cyujo.com",
 		"SUBJECT_PREFIX": "[お問い合わせ]",
+		// Acknowledgement to the visitor, sent after the owner's copy. Fixed
+		// text only: nothing the visitor typed is put into it. Each message then
+		// uses two of Resend's daily sends. "false" turns it off.
+		"AUTO_REPLY": "true",
+		"AUTO_REPLY_SUBJECT": "【My Blog】お問い合わせを受け付けました",
+		"AUTO_REPLY_TEXT": "お問い合わせありがとうございます。\n内容を確認のうえ、担当者よりご連絡します。\n\nこのメールは送信専用のため、返信いただいてもお答えできません。\n\n--\nMy Blog\nhttps://test-cyujo.com/emdash-test/",
 	},
 	"ratelimits": [
 		{

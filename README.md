@@ -283,7 +283,9 @@ Xserver は静的ファイルのまま、送信の受け取りだけをフォー
 ```
 
 - 送信内容は保存しません。届くのはメールだけです。
-- 送信者への自動返信は、既定ではしません（他人のアドレスに送る踏み台にされないため）。返信は、届いたメールにそのまま返信すれば送信者に届きます。自動返信は付けられます。付けるときの注意は [構成の評価](docs/architecture-review.md) の「制約ではないもの」を見てください。
+- 管理者宛てのメールに返信すると、送信者のアドレスに届きます（Reply-To）。
+- 管理者宛ての送信に成功したあと、送信者に**定型文の受付メール（自動返信）**を送ります。文面は `workers/contact/wrangler.jsonc` の `AUTO_REPLY_SUBJECT`・`AUTO_REPLY_TEXT` で変えられ、`AUTO_REPLY` を `"false"` にすると止まります。他人のアドレスに送る踏み台にされないよう、**フォームに入力された内容（名前・件名・本文）は受付メールに入れません**。1 件の問い合わせで Resend の送信数を 2 通使います。注意点は [構成の評価](docs/architecture-review.md) の「問い合わせの自動返信（受付メール）の注意」にあります。
+- Worker のログには、送信ごとに `Contact message sent`・`Auto-reply sent`（Resend の送信 ID 付き）、ボット除けで捨てたときは `Dropped a submission with the hidden field filled.` が出ます。
 - 人の目に見えない入力欄（ボット除け）に入力があった送信は、成功したふりをして捨てます。
 - `/contact/` は、ビルド時に `PUBLIC_CONTACT_ENDPOINT` と `PUBLIC_TURNSTILE_SITE_KEY` があるときだけフォームを出します。無いときは「準備中」と表示します。
 

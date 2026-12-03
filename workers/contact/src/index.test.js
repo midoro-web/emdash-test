@@ -188,3 +188,62 @@ test("malformed addresses in the secrets are named in the log before Resend sees
 	);
 	assert.equal(ok.status, 200);
 });
+
+test("with AUTO_REPLY on, the visitor gets a fixed acknowledgement after the owner's copy", async () => {
+	const fake = fakeFetch();
+	const response = await handleRequest(
+		submission({ subject: "Click http://spam.example", message: "Buy now at http://spam.example" }),
+		env({ AUTO_REPLY: "true", AUTO_REPLY_SUBJECT: "受付しました", AUTO_REPLY_TEXT: "ありがとうございます。" }),
+		fake.fetchImpl,
+	);
+	assert.equal(response.status, 200);
+	const [owner, reply] = fake.sent().map((call) => JSON.parse(call.init.body));
+	assert.deepEqual(owner.to, ["owner@example.com", "staff@example.com"]);
+	assert.deepEqual(reply.to, ["taro@example.jp"]);
+	assert.equal(reply.from, "Blog <noreply@example.com>");
+	assert.equal(reply.subject, "受付しました");
+	assert.equal(reply.text, "ありがとうございます。");
+	assert.equal(reply.reply_to, undefined);
+	const replyJson = JSON.stringify(reply);
+	for (const typed of ["山田", "spam.example", "記事について"]) assert.equal(replyJson.includes(typed), false, typed);
+});
+
+test("no acknowledgement is sent when it is off, the owner's copy fails, or the hidden field is filled", async () => {
+	const off = fakeFetch();
+	await handleRequest(submission(), env({ AUTO_REPLY: "false" }), off.fetchImpl);
+	assert.equal(off.sent().length, 1);
+
+	const originalError = console.error;
+	console.error = () => {};
+	try {
+		const failing = fakeFetch({ resendStatus: 500 });
+		const response = await handleRequest(submission(), env({ AUTO_REPLY: "true" }), failing.fetchImpl);
+		assert.equal(response.status, 502);
+		assert.equal(failing.sent().length, 1);
+	} finally {
+		console.error = originalError;
+	}
+
+	const bot = fakeFetch();
+	await handleRequest(submission({ website: "http://spam.example" }), env({ AUTO_REPLY: "true" }), bot.fetchImpl);
+	assert.equal(bot.calls.length, 0);
+});
+
+test("a failed acknowledgement still reports the message as sent", async () => {
+	let resendCalls = 0;
+	const fetchImpl = async (url) => {
+		if (url.includes("siteverify")) return Response.json({ success: true, hostname: "test-cyujo.com" });
+		resendCalls += 1;
+		return resendCalls === 1 ? Response.json({ id: "email_1" }) : new Response("busy", { status: 429 });
+	};
+	const originalError = console.error;
+	console.error = () => {};
+	try {
+		const response = await handleRequest(submission(), env({ AUTO_REPLY: "true" }), fetchImpl);
+		assert.equal(response.status, 200);
+		assert.deepEqual(await response.json(), { ok: true });
+		assert.equal(resendCalls, 2);
+	} finally {
+		console.error = originalError;
+	}
+});
