@@ -3,6 +3,7 @@ import react from "@astrojs/react";
 import { d1, r2 } from "@emdash-cms/cloudflare";
 import { defineConfig, fontProviders } from "astro/config";
 import emdash from "emdash/astro";
+import { approvalPlugin } from "@emdash-test/approval";
 import { githubDispatchPlugin } from "@emdash-test/github-dispatch";
 import { Features } from "lightningcss";
 
@@ -29,7 +30,7 @@ export default defineConfig({
 		emdash({
 			database: d1({ binding: "DB", session: "auto", coalesce: true }),
 			storage: r2({ binding: "MEDIA" }),
-			plugins: [githubDispatchPlugin()],
+			plugins: [githubDispatchPlugin(), approvalPlugin()],
 		}),
 	],
 	fonts: [

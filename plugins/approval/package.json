@@ -1,0 +1,13 @@
+{
+  "name": "@emdash-test/approval",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Require an Admin's approval, by someone other than the author, before non-Admins publish or schedule a post.",
+  "exports": {
+    ".": "./index.js"
+  },
+  "peerDependencies": {
+    "emdash": "^1.5.0"
+  }
+}
