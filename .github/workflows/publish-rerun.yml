@@ -1,0 +1,46 @@
+# Re-run a publish on main that failed while sending to Xserver.
+#
+# A runner keeps one public IP for the whole job, so when Xserver does not
+# answer that IP, the retries inside "Publish to Xserver" cannot help. Re-running
+# the failed job starts a new runner, usually with a different IP. Only failures
+# in "Publish to Xserver" are re-run (a broken build would just fail again), at
+# most twice per run (attempts 2 and 3), after a short wait.
+name: Re-run a failed Xserver publish
+
+on:
+  workflow_run:
+    workflows: ["Publish static site to Xserver"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  rerun:
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      github.event.workflow_run.run_attempt < 3
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Re-run when the send to Xserver failed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          failed=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
+            --jq '[.jobs[].steps[]? | select(.conclusion == "failure") | .name] | join(",")')
+          echo "Run $RUN_ID attempt $ATTEMPT failed at: ${failed:-unknown}"
+          if [[ ",$failed," != *",Publish to Xserver,"* ]]; then
+            echo "Not a failure while sending to Xserver; not re-running."
+            exit 0
+          fi
+          # Give Xserver a moment before trying from a new runner.
+          sleep 60
+          gh run rerun "$RUN_ID" --failed
+          echo "Started attempt $((ATTEMPT + 1)) of run $RUN_ID."

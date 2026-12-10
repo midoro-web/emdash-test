@@ -128,6 +128,12 @@ jobs:
           fi
           ssh-keygen -y -f "$HOME/.ssh/xserver_key" >/dev/null
 
+          # The runner's public IP, to ask Xserver whether it blocked it.
+          # publish-rerun.yml re-runs this job on a new runner after a failure.
+          runner_ip() {
+            curl -fsS --max-time 10 https://api.ipify.org || echo unknown
+          }
+
           # Retry: a connection from the runner to Xserver sometimes times out.
           # `|| true` keeps set -e from ending the step before the message below.
           for attempt in 1 2 3; do
@@ -141,7 +147,7 @@ jobs:
             fi
           done
           if ! grep -q . "$HOME/.ssh/known_hosts"; then
-            echo "ssh-keyscan did not record a host key for $XSERVER_HOST" >&2
+            echo "ssh-keyscan did not record a host key for $XSERVER_HOST (runner IP: $(runner_ip))" >&2
             exit 1
           fi
 
@@ -170,7 +176,7 @@ jobs:
               break
             fi
             if [[ $attempt -eq 3 ]]; then
-              echo "rsync to $XSERVER_HOST failed 3 times" >&2
+              echo "rsync to $XSERVER_HOST failed 3 times (runner IP: $(runner_ip))" >&2
               exit 1
             fi
             echo "rsync attempt $attempt failed; retrying in 30s" >&2
