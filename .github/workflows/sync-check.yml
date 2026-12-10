@@ -1,7 +1,8 @@
 # Catch a Xserver site that has fallen behind EmDash.
 #
-# On a schedule (every 30 minutes as written, but GitHub delays or skips
-# scheduled runs when busy, so in practice it can be hours apart), compare the
+# Every 30 minutes, started by the Cloudflare Worker in workers/sync-trigger
+# (GitHub delays or skips its own scheduled runs when busy, so the schedule
+# below is only a backup, set off the hour where GitHub is less busy), compare the
 # deployed build-info.json with what EmDash has published now
 # (npm run check:sync). If an entry was published, changed, or unpublished
 # since the last deploy (a missed trigger, a failed build), start the publish
@@ -13,7 +14,7 @@ name: Check Xserver is in sync
 
 on:
   schedule:
-    - cron: "*/30 * * * *"
+    - cron: "17,47 * * * *"
   workflow_dispatch:
 
 concurrency:

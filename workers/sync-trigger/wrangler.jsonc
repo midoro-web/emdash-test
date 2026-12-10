@@ -1,0 +1,28 @@
+{
+	// Starts the "Check Xserver is in sync" workflow every 30 minutes, because
+	// GitHub's own schedule for it can run hours late. Separate from the EmDash
+	// Worker.
+	//
+	//   npx wrangler deploy --config workers/sync-trigger/wrangler.jsonc
+	//
+	// Secret (npx wrangler secret put GITHUB_TOKEN --config workers/sync-trigger/wrangler.jsonc):
+	//   GITHUB_TOKEN  Fine-grained token for this repository only, with
+	//                 "Actions: Read and write". GitHub's failure notices for
+	//                 the runs it starts go to the token's owner.
+	"$schema": "../../node_modules/wrangler/config-schema.json",
+	"name": "emdash-test-sync-trigger",
+	"main": "./src/index.js",
+	"compatibility_date": "2026-02-24",
+	// Cron only: no public URL.
+	"workers_dev": false,
+	"preview_urls": false,
+	"triggers": {
+		"crons": ["*/30 * * * *"],
+	},
+	"vars": {
+		"GITHUB_REPO": "midoro-web/emdash-test",
+		"WORKFLOW": "sync-check.yml",
+		"REF": "main",
+	},
+	"observability": { "enabled": true },
+}
