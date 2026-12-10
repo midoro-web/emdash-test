@@ -1,11 +1,14 @@
 # Catch a Xserver site that has fallen behind EmDash.
 #
-# Every 30 minutes, compare the deployed build-info.json with what EmDash has
-# published now (npm run check:sync). If an entry was published, changed, or
-# unpublished since the last deploy (a missed trigger, a failed build), start
-# the publish workflow again. If the last two publish runs both failed, stop
+# On a schedule (every 30 minutes as written, but GitHub delays or skips
+# scheduled runs when busy, so in practice it can be hours apart), compare the
+# deployed build-info.json with what EmDash has published now
+# (npm run check:sync). If an entry was published, changed, or unpublished
+# since the last deploy (a missed trigger, a failed build), start the publish
+# workflow again. If the last two publish runs on main both failed, stop
 # retrying and fail this job instead, so GitHub's failure notice reaches
-# someone rather than rebuilding every half hour.
+# someone rather than rebuilding on every check. Runs on other branches are
+# not counted, so trying the workflow on a branch does not stop main.
 name: Check Xserver is in sync
 
 on:
@@ -27,10 +30,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -59,13 +62,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          active=$(gh run list --workflow publish-xserver.yml --limit 5 --json status \
+          active=$(gh run list --workflow publish-xserver.yml --branch main --limit 5 --json status \
             -q '[.[] | select(.status != "completed")] | length')
           if [[ "$active" -gt 0 ]]; then
             echo "A publish run is already queued or running; it will bring the site up to date."
             exit 0
           fi
-          failures=$(gh run list --workflow publish-xserver.yml --limit 2 --json conclusion \
+          failures=$(gh run list --workflow publish-xserver.yml --branch main --limit 2 --json conclusion \
             -q '[.[] | select(.conclusion == "failure")] | length')
           if [[ "$failures" -ge 2 ]]; then
             echo "::error::The site is out of date and the last two publish runs failed. Fix the build, then re-run it from the Actions tab."

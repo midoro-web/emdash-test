@@ -49,10 +49,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Check out the repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -128,7 +128,18 @@ jobs:
           fi
           ssh-keygen -y -f "$HOME/.ssh/xserver_key" >/dev/null
 
-          ssh-keyscan -p "$PORT" -T 20 "$XSERVER_HOST" >> "$HOME/.ssh/known_hosts"
+          # Retry: a connection from the runner to Xserver sometimes times out.
+          # `|| true` keeps set -e from ending the step before the message below.
+          for attempt in 1 2 3; do
+            ssh-keyscan -p "$PORT" -T 20 "$XSERVER_HOST" >> "$HOME/.ssh/known_hosts" || true
+            if grep -q . "$HOME/.ssh/known_hosts"; then
+              break
+            fi
+            if [[ $attempt -lt 3 ]]; then
+              echo "ssh-keyscan attempt $attempt did not reach $XSERVER_HOST; retrying in 15s" >&2
+              sleep 15
+            fi
+          done
           if ! grep -q . "$HOME/.ssh/known_hosts"; then
             echo "ssh-keyscan did not record a host key for $XSERVER_HOST" >&2
             exit 1
@@ -148,8 +159,20 @@ jobs:
 
           # Trailing slashes copy the build contents into the remote directory
           # and --delete removes files that are no longer in the build.
-          rsync -az --delete --human-readable --chmod=D755,F644 \
-            "${EXCLUDES[@]}" \
-            -e "ssh -p ${PORT} -i ${HOME}/.ssh/xserver_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
-            "${SITE_DIR}/" \
-            "${XSERVER_USER}@${XSERVER_HOST}:${XSERVER_DEPLOY_PATH%/}/"
+          # rsync only sends what differs, so retrying after a dropped
+          # connection is safe.
+          for attempt in 1 2 3; do
+            if rsync -az --delete --human-readable --chmod=D755,F644 \
+              "${EXCLUDES[@]}" \
+              -e "ssh -p ${PORT} -i ${HOME}/.ssh/xserver_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes" \
+              "${SITE_DIR}/" \
+              "${XSERVER_USER}@${XSERVER_HOST}:${XSERVER_DEPLOY_PATH%/}/"; then
+              break
+            fi
+            if [[ $attempt -eq 3 ]]; then
+              echo "rsync to $XSERVER_HOST failed 3 times" >&2
+              exit 1
+            fi
+            echo "rsync attempt $attempt failed; retrying in 30s" >&2
+            sleep 30
+          done
