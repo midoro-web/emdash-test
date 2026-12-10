@@ -226,7 +226,7 @@ npx emdash migrate --take-over-lock <id> --wrangler-config wrangler.jsonc
 - 毎日 2 回（日本時間の 3:00 と 15:00）。フックを外しても、その日のうちに公開されます
 - 同期の確認（`.github/workflows/sync-check.yml`）が、ずれを見つけたとき
 
-同時に二つの rsync が走らないよう、実行中のジョブが終わるまで次を待ちます。Xserver への SSH 接続（`ssh-keyscan`）と `rsync` は、一時的に失敗したときに最大 3 回までやり直します。
+同時に二つの rsync が走らないよう、実行中のジョブが終わるまで次を待ちます。Xserver への SSH 接続（`ssh-keyscan`）と `rsync` は、一時的に失敗したときに最大 3 回までやり直します。それでも main の実行が「Publish to Xserver」で落ちたときは、`publish-rerun.yml` が 1 分待ってから、失敗したジョブを新しい実行環境（多くの場合は別の IP）でやり直します（1 回の実行につき 2 回まで）。実行環境は 1 回のジョブの間ずっと同じ IP を使うので、Xserver がその IP に応答しないと、ジョブの中のやり直しでは直らないためです。ビルドの失敗はやり直しません。落ちたときのログには実行環境の IP（`runner IP: …`）が出るので、続くようなら時刻と一緒に Xserver に問い合わせます。
 
 ### 同期の確認（sync-check）
 
