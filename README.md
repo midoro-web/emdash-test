@@ -232,7 +232,15 @@ npx emdash migrate --take-over-lock <id> --wrangler-config wrangler.jsonc
 
 ビルドの最初に、公開中の記事・固定ページと、それぞれの公開中の版（`liveRevisionId`）を記録し、サイトに `build-info.json` として出します（`static-export/sync.mjs snapshot`）。`sync-check.yml` は定期的にこれを EmDash の今の公開状態と照合し（`npm run check:sync`）、公開・更新・非公開のずれがあれば公開ワークフローを起動し直します。
 
-- 設定は 30 分ごとですが、GitHub は混雑時に定期実行を遅らせたり飛ばしたりします。実際には数時間〜半日おきになることがあるので、取りこぼしの保険と考えてください。すぐに確かめたいときは Actions から手動で実行します。
+- 30 分ごとに、Cloudflare の Cron で動く小さな Worker（`workers/sync-trigger/`）が `workflow_dispatch` で起動します。GitHub の定期実行（schedule）は混雑時に遅れたり飛ばされたりして、数時間〜半日おきになることがあったためです。ワークフロー自身の schedule（毎時 17 分と 47 分）は、Worker が止まったときの予備として残しています。すぐに確かめたいときは Actions から手動で実行します。
+- Worker の設定: このリポジトリだけに限った fine-grained token（権限は **Actions: Read and write**）を作り、secret に入れてデプロイします。起動した実行の失敗通知は、トークンを作った人に届きます。
+
+  ```bash
+  npx wrangler secret put GITHUB_TOKEN --config workers/sync-trigger/wrangler.jsonc
+  npm run deploy:sync-trigger
+  ```
+
+  動いているかは、Actions の **Check Xserver is in sync** に 30 分ごとの `workflow_dispatch` の実行が並ぶことで確かめます。並ばないときは `npx wrangler tail --config workers/sync-trigger/wrangler.jsonc` でログを見ます（`GitHub refused to start ...` ならトークンの期限・権限を確認）。
 - 公開の通知が届かなかった、ビルドが失敗した、ビルド中に別の記事が公開された、のどれでも、次の確認でずれとして見つかります。
 - main の直近 2 回の公開ワークフローが続けて失敗しているときは、起動し直さずに確認のジョブを失敗させます（失敗し続けるビルドを確認のたびに繰り返さないため。GitHub から失敗の通知が届きます）。main 以外のブランチでの実行は数えません。
 - サイト設定・メニュー・ウィジェットの変更は照合の対象外です。
@@ -388,6 +396,7 @@ SITE_URL=https://test-cyujo.com/emdash-test
 | `npm run build` | Workers 向けの Astro ビルド |
 | `npm run deploy` | Workers へデプロイ |
 | `npm run deploy:contact` | メールフォームの Worker へデプロイ |
+| `npm run deploy:sync-trigger` | 同期の確認を 30 分ごとに起動する Worker へデプロイ |
 | `npm run build:xserver` | Xserver 向けの静的 HTML（本番の D1 を読む） |
 | `npm run check:sync` | 公開中のサイトが EmDash の公開状態と一致しているか確かめる（`SITE_URL`・`EMDASH_URL`・`EMDASH_TOKEN`・`EMDASH_HEADERS` が必要） |
 | `npm test` | 後処理、メールフォームの Worker、GitHub 起動リクエストのテスト |
