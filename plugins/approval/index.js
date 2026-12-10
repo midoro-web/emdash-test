@@ -3,9 +3,11 @@ import { definePlugin } from "emdash";
 // Publishing approval for posts.
 //
 // - An Admin may publish or schedule a post without approval.
-// - Anyone else needs an approval of the exact saved version being published,
-//   recorded by an Admin who is not the post's author.
-// - Saving the post again creates a new version, which needs a new approval.
+// - Anyone else needs an approval of the exact saved content being published
+//   (the fields and the slug), recorded by an Admin who is not the post's author.
+// - Saving changed content needs a new approval. A save that changes nothing
+//   keeps the approval: the admin's publish button saves the editor's content
+//   right before it publishes, which creates a new revision every time.
 // - Scheduled posts are checked when they are scheduled, so the scheduler's
 //   own publish at the due time is let through.
 //
@@ -15,39 +17,66 @@ import { definePlugin } from "emdash";
 export const ADMIN = 50;
 const COLLECTIONS = new Set(["posts"]);
 const MAX_LISTED = 500;
+const CAPABILITIES = ["content:read", "content:revisions:read", "hooks.content-policy:register"];
 
 export function approvalPlugin() {
 	return {
 		id: "approval",
 		displayName: "公開承認",
 		description: "Admin 以外が記事を公開・予約するには、作成者以外の Admin の承認を必要にします。",
-		version: "1.0.0",
+		version: "1.1.0",
 		format: "native",
 		entrypoint: "@emdash-test/approval",
-		capabilities: ["content:read", "hooks.content-policy:register"],
+		capabilities: CAPABILITIES,
 	};
 }
 
-/** Identifies one saved version: a later save changes it. */
-export function versionKey(item) {
-	if (!item?.id) return null;
-	return `${item.id}:${item.draftRevisionId || "live"}:${item.version ?? 0}`;
+function withoutInternalFields(data) {
+	return Object.fromEntries(Object.entries(data ?? {}).filter(([key]) => !key.startsWith("_")));
 }
 
 /**
- * Decide whether a publish or schedule may go ahead.
- * Returns undefined to allow, or the reason to show the editor.
+ * The saved content a publish would put live: the live fields overlaid with
+ * the draft revision's fields, and the draft's staged slug. This matches what
+ * EmDash passes to the publish policy.
  */
-export function policyDecision(event, approval) {
+export function savedContent(item, draftData) {
+	return {
+		slug: typeof draftData?._slug === "string" ? draftData._slug : (item?.slug ?? null),
+		data: withoutInternalFields({ ...(item?.data ?? {}), ...withoutInternalFields(draftData) }),
+	};
+}
+
+function canonical(value) {
+	if (Array.isArray(value)) return value.map(canonical);
+	if (value && typeof value === "object") {
+		return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical(value[key])]));
+	}
+	return value;
+}
+
+/** Identifies one saved content: the same fields and slug give the same key. */
+export async function contentKey(content) {
+	const text = JSON.stringify(canonical({ slug: content?.slug ?? null, data: withoutInternalFields(content?.data) }));
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+	return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * Decide whether a publish or schedule may go ahead, given the key of the
+ * content being published. Returns undefined to allow, or the reason to show
+ * the editor.
+ */
+export function policyDecision(event, approval, currentKey) {
 	if (!COLLECTIONS.has(event.collection)) return undefined;
 	// The approval was checked when the post was scheduled.
 	if (event.origin?.source === "scheduler") return undefined;
 	if ((event.actor?.role ?? 0) >= ADMIN) return undefined;
 	const item = event.content ?? {};
-	if (approval && approval.versionKey === versionKey(item) && approval.approverId !== item.authorId) {
+	if (approval && approval.contentKey === currentKey && approval.approverId !== item.authorId) {
 		return undefined;
 	}
-	return approval && approval.versionKey !== versionKey(item)
+	return approval && approval.contentKey !== currentKey
 		? "承認のあとに記事が変更されています。Admin に、今の内容で承認し直してもらってから公開してください。"
 		: "この記事は Admin の承認が必要です。Admin が「公開承認」パネルで承認してから公開してください。";
 }
@@ -66,8 +95,8 @@ export function createPlugin() {
 		id: "approval",
 		displayName: "公開承認",
 		description: "Admin 以外が記事を公開・予約するには、作成者以外の Admin の承認を必要にします。",
-		version: "1.0.0",
-		capabilities: ["content:read", "hooks.content-policy:register"],
+		version: "1.1.0",
+		capabilities: CAPABILITIES,
 		storage: {
 			approvals: { indexes: ["approvedAt"] },
 		},
@@ -94,10 +123,17 @@ export function createPlugin() {
 
 async function checkPolicy(event, ctx) {
 	const approval = event.content?.id ? await ctx.storage.approvals.get(String(event.content.id)) : null;
-	const reason = policyDecision(event, approval);
+	const reason = policyDecision(event, approval, await contentKey(event.content));
 	if (!reason) return undefined;
 	ctx.log.info("Publish blocked: not approved", { collection: event.collection, id: event.content?.id });
 	return { cancel: true, reason };
+}
+
+/** The key of the post's saved content, or null when its draft cannot be read. */
+async function savedContentKey(ctx, collection, item) {
+	if (!item.draftRevisionId) return contentKey(savedContent(item, null));
+	const revision = await ctx.content.getRevision?.(collection, item.id, item.draftRevisionId);
+	return revision ? contentKey(savedContent(item, revision.data)) : null;
 }
 
 function formatTime(value) {
@@ -113,6 +149,8 @@ async function editorPanel(ctx) {
 	if (!entry || !COLLECTIONS.has(entry.collection)) return { blocks: [] };
 	const item = await ctx.content.get(entry.collection, entry.id);
 	if (!item) return { blocks: [{ type: "context", text: "記事を読み込めませんでした。" }] };
+	const key = await savedContentKey(ctx, entry.collection, item);
+	if (!key) return { blocks: [{ type: "context", text: "記事の下書きを読み込めませんでした。" }] };
 
 	const interaction = ctx.input ?? {};
 	let toast;
@@ -123,7 +161,7 @@ async function editorPanel(ctx) {
 		} else if (interaction.action_id === "approve") {
 			await ctx.storage.approvals.put(item.id, {
 				entryId: item.id,
-				versionKey: versionKey(item),
+				contentKey: key,
 				approverId: ctx.user.id,
 				approverName: ctx.user.name || ctx.user.email,
 				approvedAt: new Date().toISOString(),
@@ -137,7 +175,7 @@ async function editorPanel(ctx) {
 	}
 
 	const approval = await ctx.storage.approvals.get(item.id);
-	const current = approval && approval.versionKey === versionKey(item);
+	const current = approval && approval.contentKey === key;
 	const blocks = [];
 	if (current) {
 		blocks.push({
@@ -150,7 +188,7 @@ async function editorPanel(ctx) {
 			type: "banner",
 			variant: "alert",
 			title: "承認のあとに変更されています",
-			description: "前の版は承認されていましたが、その後に保存されました。公開するには、今の版の承認が必要です。",
+			description: "前の内容は承認されていましたが、その後に内容が変わりました。公開するには、今の版の承認が必要です。",
 		});
 	} else {
 		blocks.push({
@@ -174,7 +212,7 @@ async function editorPanel(ctx) {
 					style: "primary",
 					confirm: {
 						title: "この版を承認しますか？",
-						text: "保存済みの今の内容に対して承認します。承認のあとに変更されると、承認し直しが必要です。",
+						text: "保存済みの今の内容に対して承認します。承認のあとに内容が変わると、承認し直しが必要です。",
 						confirm: "承認する",
 						deny: "やめる",
 					},
@@ -203,7 +241,8 @@ async function pendingPage(ctx) {
 	// A post has unpublished work when it was never published or has a draft.
 	const candidates = items.filter((item) => item.status !== "published" || item.draftRevisionId);
 	const approvals = await ctx.storage.approvals.getMany(candidates.map((item) => item.id));
-	const pending = candidates.filter((item) => approvals.get(item.id)?.versionKey !== versionKey(item));
+	const keys = await Promise.all(candidates.map((item) => savedContentKey(ctx, "posts", item)));
+	const pending = candidates.filter((item, index) => !keys[index] || approvals.get(item.id)?.contentKey !== keys[index]);
 
 	return {
 		blocks: [
